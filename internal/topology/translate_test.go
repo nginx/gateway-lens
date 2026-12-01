@@ -1785,6 +1785,66 @@ func TestTranslateGatewayAPIDoesNotFlagPolicyTargetingExistingService(t *testing
 	}
 }
 
+func TestTranslateGatewayAPINormalizesCoreGroupAliasInPolicyTargetRef(t *testing.T) {
+	t.Parallel()
+
+	g := NewWithT(t)
+
+	const policyName = "my-policy"
+
+	resources := topology.GatewayAPIResources{
+		Services: []corev1.Service{
+			{
+				ObjectMeta: metav1.ObjectMeta{Namespace: namespaceDefault, Name: nameBackend},
+			},
+		},
+		Policies: []topology.Policy{
+			{
+				Object: newTestPolicyUnstructured(
+					groupExampleIO, "v1", kindRateLimitPolicy,
+					policyName,
+				),
+				TargetRefs: []topology.PolicyTargetRef{
+					{
+						Group:     "core",
+						Kind:      kindService,
+						Namespace: namespaceDefault,
+						Name:      nameBackend,
+					},
+				},
+				Type: topology.PolicyTypeDirect,
+			},
+		},
+	}
+
+	snapshot := topology.TranslateGatewayAPI(resources)
+
+	serviceNodes := 0
+
+	for _, node := range snapshot.Nodes {
+		if node.Ref.Kind == kindService {
+			serviceNodes++
+
+			g.Expect(node.Ref.Group).To(BeEmpty())
+
+			for _, diagnostic := range node.Diagnostics {
+				g.Expect(diagnostic.Reason).NotTo(Equal(reasonTargetNotFound))
+			}
+		}
+	}
+
+	g.Expect(serviceNodes).To(Equal(1))
+
+	policyRef := topology.ResourceRef{
+		Group: groupExampleIO, Kind: kindRateLimitPolicy, Namespace: namespaceDefault, Name: policyName,
+	}
+	policyNode := findNodeByRef(snapshot.Nodes, policyRef)
+
+	for _, diagnostic := range policyNode.Diagnostics {
+		g.Expect(diagnostic.Reason).NotTo(Equal(reasonTargetNotFound))
+	}
+}
+
 func httpRouteExtensionRefCase() translateGatewayAPITestCase {
 	const (
 		filterGroup = "filters.example.io"
