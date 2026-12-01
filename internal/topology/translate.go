@@ -33,6 +33,7 @@ const (
 	defaultGatewayKind       = "Gateway"
 	defaultServiceKind       = "Service"
 	wildcardRefName          = "*"
+	coreGroupAlias           = "core"
 	kindReferenceGrant       = "ReferenceGrant"
 	kindBackendTLSPolicy     = "BackendTLSPolicy"
 	detailGatewayClass       = "gatewayClass"
@@ -46,9 +47,9 @@ const (
 	attributePolicyType      = "policyType"
 	attributeReadyEndpoints  = "readyEndpoints"
 	attributeTotalEndpoints  = "totalEndpoints"
-	reasonNoReadyEndpoints = "NoReadyEndpoints"
-	reasonServiceNotFound  = "ServiceNotFound"
-	reasonTargetNotFound   = "TargetNotFound"
+	reasonNoReadyEndpoints   = "NoReadyEndpoints"
+	reasonServiceNotFound    = "ServiceNotFound"
+	reasonTargetNotFound     = "TargetNotFound"
 )
 
 // TranslateGatewayAPI builds a base topology snapshot from typed Gateway API resources.
@@ -93,6 +94,7 @@ func newBaseSnapshotBuilder() *baseSnapshotBuilder {
 
 // addNode adds a node if the reference is valid and not already present.
 func (b *baseSnapshotBuilder) addNode(ref ResourceRef) {
+	ref = normalizeRefGroup(ref)
 	if !ref.IsValid() {
 		return
 	}
@@ -103,6 +105,16 @@ func (b *baseSnapshotBuilder) addNode(ref ResourceRef) {
 
 	b.nodeSet[ref] = len(b.nodes)
 	b.nodes = append(b.nodes, Node{Ref: ref})
+}
+
+// normalizeRefGroup maps the "core" group alias that some implementations accept
+// to the canonical empty core group, so both spellings resolve to the same node.
+func normalizeRefGroup(ref ResourceRef) ResourceRef {
+	if ref.Group == coreGroupAlias {
+		ref.Group = ""
+	}
+
+	return ref
 }
 
 // setNodeConditions replaces the conditions on an existing node.
@@ -241,6 +253,7 @@ func stringField(m map[string]any, key string) string {
 
 // addEdge adds a directed edge, implicitly creating endpoint nodes if needed.
 func (b *baseSnapshotBuilder) addEdge(from, to ResourceRef, edgeType EdgeType, detail string) {
+	from, to = normalizeRefGroup(from), normalizeRefGroup(to)
 	edge := Edge{From: from, To: to, Type: edgeType, Detail: detail}
 	if !edge.IsValid() {
 		return
