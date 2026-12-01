@@ -1,7 +1,7 @@
 # renovate: datasource=github-tags depName=golangci/golangci-lint
 GOLANGCI_LINT_VERSION ?= v2.15.0
 # renovate: datasource=github-tags depName=norwoodj/helm-docs
-HELM_DOCS_VERSION ?= v1.14.2
+HELM_DOCS_VERSION ?= v1.15.1
 # renovate: datasource=github-tags depName=dadav/helm-schema
 HELM_SCHEMA_VERSION ?= 0.24.0
 # renovate: datasource=docker depName=helmunittest/helm-unittest
