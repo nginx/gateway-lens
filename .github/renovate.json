@@ -24,10 +24,9 @@
       "allowedVersions": "/^v?\\d+\\.\\d+\\.\\d+$/"
     },
     {
-      "description": "Disable individual npm lockfile-only PRs for in-range updates; rely solely on weekly lock file maintenance",
+      "description": "Only open npm PRs when the version range in package.json must change; in-range updates are left to weekly lock file maintenance",
       "matchManagers": ["npm"],
-      "matchUpdateTypes": ["lockfileUpdate"],
-      "enabled": false
+      "rangeStrategy": "replace"
     }
   ],
   "customManagers": [
