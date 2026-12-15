@@ -30,7 +30,11 @@ vi.mock('elkjs/lib/elk-worker.min.js?worker', async () => {
 
 beforeAll(() => {
   // React Flow and GraphCanvas observe element sizes, which jsdom doesn't implement.
-  globalThis.ResizeObserver ??= class {
+  globalThis.ResizeObserver ??= class ResizeObserverStub implements ResizeObserver {
+    readonly callback: ResizeObserverCallback
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback
+    }
     observe() {}
     unobserve() {}
     disconnect() {}
