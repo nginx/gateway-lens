@@ -27,16 +27,20 @@ function pluralKind(kind: string): string {
   return kind + 's'
 }
 
+function card(kind: string, value: number): SummaryCard {
+  return {label: value === 1 ? kind : pluralKind(kind), value}
+}
+
 function sortedEntries(map: Map<string, number>): [string, number][] {
   return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]))
 }
 
-const defaultCards: SummaryCard[] = [
-  {label: 'GatewayClasses', value: 0},
-  {label: 'Gateways', value: 0},
-  {label: 'Routes', value: 0},
-  {label: 'ReferenceGrants', value: 0},
-]
+const coreKinds = ['GatewayClass', 'Gateway', 'Route', 'ReferenceGrant']
+
+// coreSummaryCardCount is how many always-present cards lead buildSummaryCards' result.
+export const coreSummaryCardCount = coreKinds.length
+
+const defaultCards: SummaryCard[] = coreKinds.map((kind) => card(kind, 0))
 
 export function buildSummaryCards(snapshot: DashboardPayload | undefined): SummaryCard[] {
   if (!snapshot) {
@@ -65,15 +69,15 @@ export function buildSummaryCards(snapshot: DashboardPayload | undefined): Summa
   }
 
   const cards: SummaryCard[] = [
-    {label: 'GatewayClasses', value: gatewayClassCount},
-    {label: 'Gateways', value: gatewayCount},
-    {label: 'Routes', value: routeCount},
-    {label: 'ReferenceGrants', value: referenceGrantCount},
+    card('GatewayClass', gatewayClassCount),
+    card('Gateway', gatewayCount),
+    card('Route', routeCount),
+    card('ReferenceGrant', referenceGrantCount),
   ]
 
   // Add a card for each distinct policy kind.
   for (const [kind, count] of sortedEntries(policyCounts)) {
-    cards.push({label: pluralKind(kind), value: count})
+    cards.push(card(kind, count))
   }
 
   // Collect each distinct ExtensionRef and ParametersRef CRD kind into its own card.
@@ -86,7 +90,7 @@ export function buildSummaryCards(snapshot: DashboardPayload | undefined): Summa
   if (dynamicRefKinds.size > 0) {
     for (const [kind, count] of sortedEntries(allKindCounts)) {
       if (dynamicRefKinds.has(kind)) {
-        cards.push({label: pluralKind(kind), value: count})
+        cards.push(card(kind, count))
       }
     }
   }

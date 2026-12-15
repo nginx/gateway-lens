@@ -85,9 +85,9 @@ describe('buildSummaryCards', () => {
 
     expect(cards).toEqual([
       {label: 'GatewayClasses', value: 2},
-      {label: 'Gateways', value: 1},
+      {label: 'Gateway', value: 1},
       {label: 'Routes', value: 3},
-      {label: 'ReferenceGrants', value: 1},
+      {label: 'ReferenceGrant', value: 1},
     ])
   })
 
@@ -103,16 +103,18 @@ describe('buildSummaryCards', () => {
 
     // Core cards first, then policies sorted alphabetically
     expect(cards[0]).toEqual({label: 'GatewayClasses', value: 0})
-    expect(cards[1]).toEqual({label: 'Gateways', value: 1})
+    expect(cards[1]).toEqual({label: 'Gateway', value: 1})
     expect(cards[4]).toEqual({label: 'BackendTLSPolicies', value: 2})
-    expect(cards[5]).toEqual({label: 'ClientTLSPolicies', value: 1})
+    expect(cards[5]).toEqual({label: 'ClientTLSPolicy', value: 1})
   })
 
   it('pluralizes correctly', () => {
     const cards = buildSummaryCards(
       makePayload([
         makeNode('GatewayClass', 'gc-1'),
+        makeNode('GatewayClass', 'gc-2'),
         makeNode('BackendTLSPolicy', 'btp-1'),
+        makeNode('BackendTLSPolicy', 'btp-2'),
       ]),
     )
 
@@ -121,6 +123,14 @@ describe('buildSummaryCards', () => {
     expect(labels).toContain('GatewayClasses')
     // BackendTLSPolicy -> BackendTLSPolicies (ends in cy -> -y +ies)
     expect(labels).toContain('BackendTLSPolicies')
+  })
+
+  it('uses the singular kind when the count is 1', () => {
+    const cards = buildSummaryCards(
+      makePayload([makeNode('GatewayClass', 'gc-1'), makeNode('HTTPRoute', 'r-1'), makeNode('BackendTLSPolicy', 'btp-1')]),
+    )
+
+    expect(cards.map((c) => c.label)).toEqual(['GatewayClass', 'Gateways', 'Route', 'ReferenceGrants', 'BackendTLSPolicy'])
   })
 
   it('includes extensionRef CRD kinds', () => {
@@ -132,9 +142,9 @@ describe('buildSummaryCards', () => {
     )
 
     const labels = cards.map((c) => c.label)
-    expect(labels).toContain('RateLimitFilters')
+    expect(labels).toContain('RateLimitFilter')
 
-    const extCard = cards.find((c) => c.label === 'RateLimitFilters')
+    const extCard = cards.find((c) => c.label === 'RateLimitFilter')
     expect(extCard?.value).toBe(1)
   })
 
@@ -149,7 +159,7 @@ describe('buildSummaryCards', () => {
 
     // Service is not a core kind that gets its own card (it's not GatewayClass/Gateway/Route/ReferenceGrant/Policy)
     // but it IS counted as an extensionRef
-    const serviceCards = cards.filter((c) => c.label === 'Services')
+    const serviceCards = cards.filter((c) => c.label === 'Service')
     expect(serviceCards.length).toBe(1)
   })
 
@@ -165,9 +175,9 @@ describe('buildSummaryCards', () => {
     )
 
     const labels = cards.map((c) => c.label)
-    expect(labels).toContain('GatewayClassConfigs')
+    expect(labels).toContain('GatewayClassConfig')
 
-    const paramCard = cards.find((c) => c.label === 'GatewayClassConfigs')
+    const paramCard = cards.find((c) => c.label === 'GatewayClassConfig')
     expect(paramCard?.value).toBe(1)
   })
 })

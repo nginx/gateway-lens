@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import {useEffect, useRef, useState} from 'react'
+import {DropdownMenu} from 'radix-ui'
 
 interface CheckboxDropdownProps {
   id: string
@@ -34,64 +34,43 @@ function summarizeSelection(selected: Set<string>, allLabel: string): string {
   return `${selected.size} selected`
 }
 
-// CheckboxDropdown is a reusable multi-select control: a trigger button
-// that opens a popover panel listing one checkbox per option. The panel
-// stays open while toggling checkboxes and only closes when the user
-// clicks/tabs outside of it, preserving whatever selection was made.
+// CheckboxDropdown is a multi-select menu built on Radix DropdownMenu, which
+// provides keyboard navigation, typeahead, focus return and collision-aware
+// placement. The menu stays open while toggling so several options can be
+// picked in one go.
 export function CheckboxDropdown({id, label, options, selected, onToggle, allLabel = 'All'}: CheckboxDropdownProps) {
-  const [open, setOpen] = useState(false)
-  const containerRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-
-    function handlePointerDown(event: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false)
-      }
-    }
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') setOpen(false)
-    }
-
-    document.addEventListener('mousedown', handlePointerDown)
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown)
-      document.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [open])
-
   return (
-    <div className="filter-group" ref={containerRef}>
+    <div className="filter-group">
       <label className="filter-label" htmlFor={id}>{label}</label>
-      <div className="checkbox-dropdown">
-        <button
-          aria-expanded={open}
-          aria-haspopup="true"
-          className="filter-select checkbox-dropdown-trigger"
-          id={id}
-          onClick={() => setOpen((prev) => !prev)}
-          type="button"
-        >
+      <DropdownMenu.Root modal={false}>
+        <DropdownMenu.Trigger className="filter-select checkbox-dropdown-trigger" id={id}>
           {summarizeSelection(selected, allLabel)}
-        </button>
-        {open ? (
-          <div className="checkbox-dropdown-panel" role="menu">
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content
+            align="start"
+            aria-label={label}
+            className="checkbox-dropdown-panel"
+            collisionPadding={8}
+            sideOffset={4}
+          >
             {options.map((option) => (
-              <label className="checkbox-dropdown-option" key={option}>
-                <input
-                  checked={selected.has(option)}
-                  onChange={() => onToggle(option)}
-                  type="checkbox"
-                />
-                <span>{option}</span>
-              </label>
+              <DropdownMenu.CheckboxItem
+                checked={selected.has(option)}
+                className="checkbox-dropdown-option"
+                key={option}
+                onCheckedChange={() => onToggle(option)}
+                onSelect={(event) => event.preventDefault()}
+              >
+                <span aria-hidden="true" className="checkbox-dropdown-box">
+                  <DropdownMenu.ItemIndicator>✓</DropdownMenu.ItemIndicator>
+                </span>
+                {option}
+              </DropdownMenu.CheckboxItem>
             ))}
-          </div>
-        ) : null}
-      </div>
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
     </div>
   )
 }

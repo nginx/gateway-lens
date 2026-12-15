@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import {fireEvent, render, screen} from '@testing-library/react'
+import {fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {describe, expect, it, vi} from 'vitest'
 
 import {CheckboxDropdown} from './checkbox-dropdown'
@@ -62,7 +62,31 @@ describe('CheckboxDropdown', () => {
     expect(screen.getByRole('button')).toHaveTextContent('2 selected')
   })
 
-  it('opens the panel with a checkbox per option when the trigger is clicked', () => {
+  it('is labelled by its visible label and opens a menu of checkbox items', () => {
+    render(
+      <CheckboxDropdown
+        allLabel="All"
+        id="ns-filter"
+        label="Namespace"
+        onToggle={() => {}}
+        options={['default', 'other']}
+        selected={new Set(['other'])}
+      />,
+    )
+
+    const trigger = screen.getByRole('button', {name: 'Namespace'})
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    fireEvent.keyDown(trigger, {key: 'Enter'})
+
+    expect(screen.getByRole('menu', {name: 'Namespace'})).toBeTruthy()
+    expect(trigger).toHaveAttribute('aria-controls', screen.getByRole('menu').id)
+    expect(screen.getByRole('menuitemcheckbox', {name: 'default'})).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('menuitemcheckbox', {name: 'other'})).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('focuses the first option on keyboard open and moves with arrow keys', async () => {
     render(
       <CheckboxDropdown
         allLabel="All"
@@ -74,16 +98,15 @@ describe('CheckboxDropdown', () => {
       />,
     )
 
-    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.keyDown(screen.getByRole('button'), {key: 'ArrowDown'})
+    const first = screen.getByRole('menuitemcheckbox', {name: 'default'})
+    await waitFor(() => expect(first).toHaveFocus())
 
-    fireEvent.click(screen.getByRole('button'))
-
-    expect(screen.getByRole('menu')).toBeTruthy()
-    expect(screen.getByLabelText('default')).toBeTruthy()
-    expect(screen.getByLabelText('other')).toBeTruthy()
+    fireEvent.keyDown(first, {key: 'ArrowDown'})
+    await waitFor(() => expect(screen.getByRole('menuitemcheckbox', {name: 'other'})).toHaveFocus())
   })
 
-  it('calls onToggle without closing the panel when a checkbox is clicked', () => {
+  it('calls onToggle without closing the menu when an option is chosen', () => {
     const onToggle = vi.fn()
     render(
       <CheckboxDropdown
@@ -96,14 +119,14 @@ describe('CheckboxDropdown', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button'))
-    fireEvent.click(screen.getByLabelText('default'))
+    fireEvent.keyDown(screen.getByRole('button'), {key: 'Enter'})
+    fireEvent.click(screen.getByRole('menuitemcheckbox', {name: 'default'}))
 
     expect(onToggle).toHaveBeenCalledWith('default')
     expect(screen.getByRole('menu')).toBeTruthy()
   })
 
-  it('closes the panel when clicking outside, preserving the selection', () => {
+  it('closes when clicking outside, preserving the selection', async () => {
     render(
       <div>
         <div data-testid="outside">outside</div>
@@ -118,16 +141,18 @@ describe('CheckboxDropdown', () => {
       </div>,
     )
 
-    fireEvent.click(screen.getByRole('button'))
+    fireEvent.keyDown(screen.getByRole('button'), {key: 'Enter'})
     expect(screen.getByRole('menu')).toBeTruthy()
 
-    fireEvent.mouseDown(screen.getByTestId('outside'))
+    // Radix attaches its outside-pointer listener on the next tick.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    fireEvent.pointerDown(screen.getByTestId('outside'))
 
-    expect(screen.queryByRole('menu')).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
     expect(screen.getByRole('button')).toHaveTextContent('default')
   })
 
-  it('closes the panel when Escape is pressed', () => {
+  it('closes on Escape and returns focus to the trigger', async () => {
     render(
       <CheckboxDropdown
         allLabel="All"
@@ -139,11 +164,11 @@ describe('CheckboxDropdown', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button'))
-    expect(screen.getByRole('menu')).toBeTruthy()
-
-    fireEvent.keyDown(document, {key: 'Escape'})
+    const trigger = screen.getByRole('button')
+    fireEvent.keyDown(trigger, {key: 'Enter'})
+    fireEvent.keyDown(screen.getByRole('menuitemcheckbox', {name: 'default'}), {key: 'Escape'})
 
     expect(screen.queryByRole('menu')).toBeNull()
+    await waitFor(() => expect(trigger).toHaveFocus())
   })
 })

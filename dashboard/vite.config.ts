@@ -21,8 +21,26 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   base: './',
+  worker: {
+    format: 'es',
+  },
   build: {
     emptyOutDir: true,
     outDir: '../internal/app/dashboardui/dist',
+    rolldownOptions: {
+      onLog(level, log, defaultHandler) {
+        // React Flow's react-compiler-runtime dependency marks itself "use no memo"; the directive only matters to the React Compiler at source level.
+        if (log.code === 'MODULE_LEVEL_DIRECTIVE' && log.id?.includes('react-compiler-runtime')) return
+        defaultHandler(level, log)
+      },
+      output: {
+        codeSplitting: {
+          groups: [
+            {name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/},
+            {name: 'xyflow', test: /node_modules[\\/](@xyflow|d3-[a-z]+|zustand|classcat|react-compiler-runtime)[\\/]/},
+          ],
+        },
+      },
+    },
   },
 })
