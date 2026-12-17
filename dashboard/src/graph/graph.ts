@@ -467,6 +467,7 @@ export function nestInNamespaceGroups(groupRects: GroupRect[], ungrouped: Node[]
     parentNodes.push({
       data: {namespace: rect.ns} satisfies NamespaceGroupNodeData,
       draggable: false,
+      focusable: false,
       id: parentId,
       position: {x: rect.x, y: rect.y},
       selectable: false,

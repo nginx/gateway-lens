@@ -378,9 +378,11 @@ export function buildGraph(layout: GraphLayout, selectedResourceKey: string, col
     }
   }
 
-  const nodes = nestInNamespaceGroups(rects, ungrouped).map(
-    (node): Node => (pendingIds.has(node.id) ? {...node, style: {...node.style, visibility: 'hidden'}} : node),
-  )
+  // Namespace boxes have no reading position, so they stay ahead of their children.
+  const order = readingOrder(layout)
+  const nodes = nestInNamespaceGroups(rects, ungrouped)
+    .map((node): Node => (pendingIds.has(node.id) ? {...node, style: {...node.style, visibility: 'hidden'}} : node))
+    .sort((a, b) => (order.get(a.id) ?? -1) - (order.get(b.id) ?? -1))
 
   const edges = flow.edges.map(
     (edge): RoutedEdge => ({
@@ -392,4 +394,73 @@ export function buildGraph(layout: GraphLayout, selectedResourceKey: string, col
   )
 
   return {edges, nodes}
+}
+
+// readingOrder numbers cards row by row along the flow direction, so Tab follows the drawing.
+function readingOrder(layout: GraphLayout): Map<string, number> {
+  const lr = layout.orientation === 'LR'
+  const cards = [...layout.positions].map(([id, {x, y}]) => {
+    const {width, height} = nodeSize(layout.sizes, id)
+    return lr ? {id, rank: x, rankEnd: x + width, cross: y} : {id, rank: y, rankEnd: y + height, cross: x}
+  })
+  cards.sort((a, b) => a.rank - b.rank)
+
+  // A card joins the current row while it overlaps every card already in it along the rank axis.
+  const rows: (typeof cards)[] = []
+  let rowEnd = -Infinity
+  for (const card of cards) {
+    if (card.rank >= rowEnd) {
+      rows.push([])
+      rowEnd = card.rankEnd
+    } else {
+      rowEnd = Math.min(rowEnd, card.rankEnd)
+    }
+    rows.at(-1)!.push(card)
+  }
+
+  const ordered = rows.flatMap((row) => row.sort((a, b) => a.cross - b.cross))
+  return new Map(ordered.map((card, index) => [card.id, index]))
+}
+
+const arrowDirections = new Map<string, XYPosition>([
+  ['ArrowUp', {x: 0, y: -1}],
+  ['ArrowDown', {x: 0, y: 1}],
+  ['ArrowLeft', {x: -1, y: 0}],
+  ['ArrowRight', {x: 1, y: 0}],
+])
+
+// connectedNodeInDirection returns the node linked to fromId that lies most directly toward the arrow key.
+export function connectedNodeInDirection(layout: GraphLayout, fromId: string, key: string): string | undefined {
+  const direction = arrowDirections.get(key)
+  if (!direction || !layout.positions.has(fromId)) return undefined
+
+  const center = (id: string) => {
+    const {x, y} = layout.positions.get(id)!
+    const {width, height} = nodeSize(layout.sizes, id)
+    return {x: x + width / 2, y: y + height / 2}
+  }
+  const from = center(fromId)
+
+  let best: string | undefined
+  let bestScore = Infinity
+  for (const edge of layout.snapshot.edges) {
+    const source = resourceKey(edge.from)
+    const target = resourceKey(edge.to)
+    const other = source === fromId ? target : target === fromId ? source : undefined
+    if (!other || !layout.positions.has(other)) continue
+
+    const to = center(other)
+    const dx = to.x - from.x
+    const dy = to.y - from.y
+    const along = dx * direction.x + dy * direction.y
+    if (along <= 0) continue
+
+    // Sideways offset counts double so the most direct neighbor wins over a closer diagonal one.
+    const score = along + 2 * Math.abs(dx * direction.y - dy * direction.x)
+    if (score < bestScore) {
+      best = other
+      bestScore = score
+    }
+  }
+  return best
 }

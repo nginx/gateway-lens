@@ -90,6 +90,8 @@ describe('GraphCanvas', () => {
       'apps',
       'infra',
     ])
+    expect(container.querySelectorAll('.react-flow__node[tabindex]')).toHaveLength(payload.nodes.length)
+    expect(container.querySelectorAll('.react-flow__edge[tabindex]')).toHaveLength(0)
   })
 
   it('selects a clicked resource and clears the selection when it is clicked again', async () => {
@@ -103,6 +105,32 @@ describe('GraphCanvas', () => {
     rerender(<GraphCanvas {...props} selectedKey={gatewayKey} />)
     fireEvent.click(nodeCard('infra/gw'))
     await waitFor(() => expect(props.onSelectedKeyChange).toHaveBeenLastCalledWith(''))
+  })
+
+  it('toggles selection of the focused resource with Enter and Space', async () => {
+    const gatewayKey = resourceKey(gateway.ref)
+    const {props, rerender} = renderCanvas()
+    await waitFor(() => expect(screen.getByText('infra/gw')).toBeInTheDocument())
+
+    fireEvent.keyDown(nodeCard('infra/gw'), {key: 'Enter'})
+    await waitFor(() => expect(props.onSelectedKeyChange).toHaveBeenLastCalledWith(gatewayKey))
+
+    rerender(<GraphCanvas {...props} selectedKey={gatewayKey} />)
+    fireEvent.keyDown(nodeCard('infra/gw'), {key: ' '})
+    await waitFor(() => expect(props.onSelectedKeyChange).toHaveBeenLastCalledWith(''))
+  })
+
+  it('moves focus to a connected resource with the arrow keys', async () => {
+    renderCanvas()
+    await waitFor(() => expect(screen.getByText('infra/gw')).toBeInTheDocument())
+
+    nodeCard('apps/a').focus()
+    fireEvent.keyDown(nodeCard('apps/a'), {key: 'ArrowUp'})
+    expect(document.activeElement).toBe(nodeCard('infra/gw'))
+
+    // Nothing is connected above the Gateway, so focus stays put.
+    fireEvent.keyDown(nodeCard('infra/gw'), {key: 'ArrowUp'})
+    expect(document.activeElement).toBe(nodeCard('infra/gw'))
   })
 
   it('expands a collapsed group when its card is clicked', async () => {
