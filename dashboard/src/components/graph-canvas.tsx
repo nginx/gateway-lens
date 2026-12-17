@@ -32,7 +32,17 @@ import {
   type NodeProps,
   type ReactFlowInstance,
 } from '@xyflow/react'
-import {memo, startTransition, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState} from 'react'
+import {
+  memo,
+  startTransition,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react'
 // React Flow's base styles must load first so graph-canvas.css overrides win.
 import '@xyflow/react/dist/style.css'
 import './graph-canvas.css'
@@ -48,7 +58,15 @@ import {
   type GroupNodeData,
   type NamespaceGroupNodeData,
 } from '../graph/graph'
-import {buildGraph, computeLayout, routePath, type GraphLayout, type NodeSizes, type RoutedEdge} from '../graph/layout'
+import {
+  buildGraph,
+  computeLayout,
+  connectedNodeInDirection,
+  routePath,
+  type GraphLayout,
+  type NodeSizes,
+  type RoutedEdge,
+} from '../graph/layout'
 
 type ResourceNodeData = {
   displayName: string
@@ -277,7 +295,7 @@ export function GraphCanvas({
     }
   }, [])
 
-  const handleNodeClick: NodeMouseHandler = (_, node) => {
+  const activateNode = (node: Node) => {
     if (!graphPayload) {
       return
     }
@@ -306,6 +324,25 @@ export function GraphCanvas({
     })
   }
 
+  const handleNodeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target
+    if (!(target instanceof HTMLElement) || !target.classList.contains('react-flow__node')) return
+    const node = flowNodes.find((n) => n.id === target.dataset.id)
+    if (!node) return
+
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      activateNode(node)
+      return
+    }
+
+    if (!event.key.startsWith('Arrow')) return
+    event.preventDefault()
+    const neighborId = graphLayout ? connectedNodeInDirection(graphLayout, node.id, event.key) : undefined
+    const nodeElements = [...(flowShellRef.current?.querySelectorAll<HTMLElement>('.react-flow__node') ?? [])]
+    nodeElements.find((element) => element.dataset.id === neighborId)?.focus()
+  }
+
   const handleNodeMouseEnter: NodeMouseHandler = (_, node) => {
     if (isNamespaceGroupNodeId(node.id)) return
     setHoveredKey(node.id)
@@ -320,9 +357,11 @@ export function GraphCanvas({
   }, [])
 
   return (
-    <div className="flow-shell" ref={flowShellRef}>
+    <div className="flow-shell" onKeyDown={handleNodeKeyDown} ref={flowShellRef}>
       <ReactFlow
         connectOnClick={false}
+        // Tab moves between nodes only; arrow keys follow edges instead.
+        edgesFocusable={false}
         edgesReconnectable={false}
         fitView
         // Low enough for Fit View to show large topologies whole.
@@ -338,7 +377,7 @@ export function GraphCanvas({
         }}
         onEdgeMouseEnter={handleEdgeMouseEnter}
         onEdgeMouseLeave={clearHover}
-        onNodeClick={handleNodeClick}
+        onNodeClick={(_, node) => activateNode(node)}
         onNodeMouseEnter={handleNodeMouseEnter}
         onNodeMouseLeave={clearHover}
         onNodesChange={handleNodesChange}

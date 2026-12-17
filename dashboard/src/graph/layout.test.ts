@@ -18,7 +18,15 @@ import {describe, expect, it, vi} from 'vitest'
 
 import type {Node} from '@xyflow/react'
 import type {DashboardEdge, DashboardNode, DashboardPayload} from '../types'
-import {buildGraph, computeLayout, nodeSize, routePath, targetAspectRatio, type NodeSizes} from './layout'
+import {
+  buildGraph,
+  computeLayout,
+  connectedNodeInDirection,
+  nodeSize,
+  routePath,
+  targetAspectRatio,
+  type NodeSizes,
+} from './layout'
 import {graphNodeHeight, graphNodeWidth, isNamespaceGroupNodeId, namespaceGroupNodeId, resourceKey} from './graph'
 
 // jsdom has no Web Workers; elkjs ships an in-process worker with the same message API.
@@ -139,6 +147,21 @@ describe('computeLayout / buildGraph', () => {
     })
   })
 
+  it.each(['TB', 'LR'] as const)('lists cards in reading order along the flow (%s)', async (orientation) => {
+    const snapshot = multiNamespaceSnapshot()
+    const {nodes} = buildGraph(await computeLayout(snapshot, orientation), '', 'light')
+    const indexOf = (node: DashboardNode) => nodes.findIndex((n) => n.id === resourceKey(node.ref))
+    const [gc, gw, routeA, , , serviceA] = snapshot.nodes
+
+    expect(nodes.findLastIndex((n) => isNamespaceGroupNodeId(n.id))).toBeLessThan(
+      nodes.findIndex((n) => !isNamespaceGroupNodeId(n.id)),
+    )
+    expect(nodes.filter((n) => isNamespaceGroupNodeId(n.id)).every((n) => n.focusable === false)).toBe(true)
+    expect(indexOf(gc)).toBeLessThan(indexOf(gw))
+    expect(indexOf(gw)).toBeLessThan(indexOf(routeA))
+    expect(indexOf(routeA)).toBeLessThan(indexOf(serviceA))
+  })
+
   it('skips namespace containers when only one namespace is present', async () => {
     const gw = makeNode('Gateway', 'gw', 'default')
     const route = makeNode('HTTPRoute', 'r', 'default')
@@ -251,6 +274,31 @@ describe('computeLayout / buildGraph', () => {
     expect(selected.position).toEqual(unselected.position)
     expect(String(selected.style?.boxShadow)).toContain('37, 99, 235')
     expect(String(unselected.style?.boxShadow)).not.toContain('37, 99, 235')
+  })
+})
+
+describe('connectedNodeInDirection', () => {
+  it.each([
+    ['TB', 'ArrowUp', 'ArrowDown'],
+    ['LR', 'ArrowLeft', 'ArrowRight'],
+  ] as const)('follows edges against and along the flow (%s)', async (orientation, backward, forward) => {
+    const snapshot = multiNamespaceSnapshot()
+    const layout = await computeLayout(snapshot, orientation)
+    const [gc, gw, routeA, , , serviceA] = snapshot.nodes.map((node) => resourceKey(node.ref))
+
+    expect(connectedNodeInDirection(layout, gw, backward)).toBe(gc)
+    expect(connectedNodeInDirection(layout, routeA, backward)).toBe(gw)
+    expect(connectedNodeInDirection(layout, routeA, forward)).toBe(serviceA)
+    expect(connectedNodeInDirection(layout, gc, backward)).toBeUndefined()
+  })
+
+  it('ignores non-arrow keys and unknown nodes', async () => {
+    const snapshot = multiNamespaceSnapshot()
+    const layout = await computeLayout(snapshot, 'TB')
+    const gw = resourceKey(snapshot.nodes[1].ref)
+
+    expect(connectedNodeInDirection(layout, gw, 'Enter')).toBeUndefined()
+    expect(connectedNodeInDirection(layout, 'missing', 'ArrowUp')).toBeUndefined()
   })
 })
 
