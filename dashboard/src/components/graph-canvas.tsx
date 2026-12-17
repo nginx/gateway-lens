@@ -20,6 +20,7 @@ import {
   ControlButton,
   Controls,
   Handle,
+  MiniMap,
   Panel,
   ReactFlow,
   Position,
@@ -31,6 +32,7 @@ import {
   type OnNodesChange,
   type NodeProps,
   type ReactFlowInstance,
+  type Viewport,
 } from '@xyflow/react'
 import {
   memo,
@@ -67,6 +69,10 @@ import {
   type NodeSizes,
   type RoutedEdge,
 } from '../graph/layout'
+import {nodeColor} from '../graph/theme'
+
+// Automatic fits stop here so large graphs stay legible; the Fit View button can still zoom out further.
+const autoFitOptions = {minZoom: 0.5}
 
 type ResourceNodeData = {
   displayName: string
@@ -175,6 +181,9 @@ export function GraphCanvas({
   const pendingOrientationFitRef = useRef(false)
   const fullscreenResizePendingRef = useRef(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [graphOverflows, setGraphOverflows] = useState(false)
+  // A manual toggle only lasts until graphOverflows next changes; null means auto.
+  const [minimapPreference, setMinimapPreference] = useState<boolean | null>(null)
 
   // Resolves the next selected key using the latest selectedKey without needing
   // it as an effect dependency (selectedKey is only read, not reacted to, here).
@@ -246,7 +255,7 @@ export function GraphCanvas({
     if (!pendingOrientationFitRef.current) return
     pendingOrientationFitRef.current = false
 
-    void reactFlowInstanceRef.current?.fitView({duration: 300})
+    void reactFlowInstanceRef.current?.fitView({...autoFitOptions, duration: 300})
   }, [flowNodes])
 
   const displayedEdges = useMemo(
@@ -275,7 +284,7 @@ export function GraphCanvas({
       if (!fullscreenResizePendingRef.current) return
       fullscreenResizePendingRef.current = false
       const padding = document.fullscreenElement === flowShellRef.current ? 0.75 : undefined
-      void reactFlowInstanceRef.current?.fitView({duration: 300, padding})
+      void reactFlowInstanceRef.current?.fitView({...autoFitOptions, duration: 300, padding})
     })
 
     observer.observe(shell)
@@ -356,6 +365,36 @@ export function GraphCanvas({
     setHoveredKey('')
   }, [])
 
+  const updateGraphOverflow = (_: unknown, viewport: Viewport) => {
+    const instance = reactFlowInstanceRef.current
+    const shell = flowShellRef.current
+    if (!instance || !shell) return
+    const bounds = instance.getNodesBounds(instance.getNodes())
+    const left = bounds.x * viewport.zoom + viewport.x
+    const top = bounds.y * viewport.zoom + viewport.y
+    const right = left + bounds.width * viewport.zoom
+    const bottom = top + bounds.height * viewport.zoom
+    // 1px slack absorbs rounding after a Fit View.
+    const overflows = left < -1 || top < -1 || right > shell.clientWidth + 1 || bottom > shell.clientHeight + 1
+    if (overflows === graphOverflows) return
+    setGraphOverflows(overflows)
+    setMinimapPreference(null)
+  }
+
+  const showMinimap = minimapPreference ?? graphOverflows
+
+  const minimapNodeColor = (node: Node) =>
+    isNamespaceGroupNodeId(node.id) ? 'transparent' : nodeColor((node.data as {kind: string}).kind, colorScheme).selectedStroke
+
+  const minimapNodeStrokeColor = (node: Node) =>
+    isNamespaceGroupNodeId(node.id) ? 'var(--color-chip-action-border)' : 'transparent'
+
+  const centerOnMinimapPoint = (_: unknown, position: {x: number; y: number}) => {
+    const instance = reactFlowInstanceRef.current
+    if (!instance) return
+    void instance.setCenter(position.x, position.y, {zoom: instance.getZoom(), duration: 200})
+  }
+
   return (
     <div className="flow-shell" onKeyDown={handleNodeKeyDown} ref={flowShellRef}>
       <ReactFlow
@@ -364,6 +403,7 @@ export function GraphCanvas({
         edgesFocusable={false}
         edgesReconnectable={false}
         fitView
+        fitViewOptions={autoFitOptions}
         // Low enough for Fit View to show large topologies whole.
         minZoom={0.1}
         edges={displayedEdges}
@@ -377,6 +417,7 @@ export function GraphCanvas({
         }}
         onEdgeMouseEnter={handleEdgeMouseEnter}
         onEdgeMouseLeave={clearHover}
+        onMoveEnd={updateGraphOverflow}
         onNodeClick={(_, node) => activateNode(node)}
         onNodeMouseEnter={handleNodeMouseEnter}
         onNodeMouseLeave={clearHover}
@@ -406,10 +447,33 @@ export function GraphCanvas({
             <DownArrowIcon />
           </ControlButton>
         </Controls>
-        <Panel position="bottom-right">
+        {showMinimap ? (
+          <MiniMap
+            ariaLabel="Graph overview"
+            nodeBorderRadius={22}
+            nodeColor={minimapNodeColor}
+            nodeStrokeColor={minimapNodeStrokeColor}
+            nodeStrokeWidth={8}
+            onClick={centerOnMinimapPoint}
+            pannable
+            position="top-right"
+            zoomable
+          />
+        ) : null}
+        <Panel className="canvas-actions" position="bottom-right">
+          <button
+            aria-label={showMinimap ? 'Hide minimap' : 'Show minimap'}
+            aria-pressed={showMinimap}
+            className="canvas-action-toggle"
+            onClick={() => setMinimapPreference(!showMinimap)}
+            title={showMinimap ? 'Hide minimap' : 'Show minimap'}
+            type="button"
+          >
+            <MinimapIcon />
+          </button>
           <button
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-            className="fullscreen-toggle"
+            className="canvas-action-toggle"
             onClick={toggleFullscreen}
             title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
             type="button"
@@ -434,6 +498,15 @@ function DownArrowIcon() {
   return (
     <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
       <path d="M10 2h4v12h4l-6 8-6-8h4z" />
+    </svg>
+  )
+}
+
+function MinimapIcon() {
+  return (
+    <svg fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+      <rect height="16" rx="2" width="20" x="2" y="4" />
+      <rect height="6" width="8" x="11" y="11" />
     </svg>
   )
 }

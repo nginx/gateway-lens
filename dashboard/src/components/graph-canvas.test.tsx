@@ -159,6 +159,19 @@ describe('GraphCanvas', () => {
     expect(screen.getByRole('button', {name: 'Enter fullscreen'})).toBeInTheDocument()
   })
 
+  it('toggles the minimap on and off', async () => {
+    const {container} = renderCanvas()
+    await waitFor(() => expect(screen.getByText('infra/gw')).toBeInTheDocument())
+    expect(container.querySelector('.react-flow__minimap')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', {name: 'Show minimap'}))
+    expect(container.querySelector('.react-flow__minimap')).not.toBeNull()
+    expect(screen.getByRole('button', {name: 'Hide minimap'})).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', {name: 'Hide minimap'}))
+    expect(container.querySelector('.react-flow__minimap')).toBeNull()
+  })
+
   it('renders nothing but the controls before data arrives', () => {
     const {container, props} = renderCanvas({graphPayload: null})
 
