@@ -15,7 +15,6 @@ limitations under the License.
 */
 
 import {MarkerType, type Edge, type Node} from '@xyflow/react'
-import dagre from 'dagre'
 
 import type {ColorScheme} from '../state/colorScheme'
 import type {
@@ -32,90 +31,6 @@ export const groupNodeCollapseThreshold = 8
 export const referenceGrantSummaryAttribute = 'ReferenceGrant Summary'
 export const serviceReadyEndpointsAttribute = 'readyEndpoints'
 export const serviceTotalEndpointsAttribute = 'totalEndpoints'
-
-export const rankRowMaxColumns = 4
-
-const reflowCrossGap = 40
-const reflowRankGap = 30
-
-// reflowWideRanks re-arranges ranks that have more than rankRowMaxColumns nodes
-// into a multi-row grid. It mutates the dagre graph node positions in-place and
-// shifts downstream ranks to accommodate the extra rows.
-export function reflowWideRanks(
-  graph: dagre.graphlib.Graph,
-  orientation: GraphOrientation,
-  maxColumns: number = rankRowMaxColumns,
-) {
-  const rKey = rankAxis(orientation)
-  const cKey = crossAxis(orientation)
-  const nodeWidth = graphNodeWidth
-  const nodeHeight = graphNodeHeight
-
-  // Group nodes by their rank-axis coordinate, using a tolerance to handle
-  // floating-point variations from dagre. Nodes within rankGroupTolerance
-  // pixels of each other on the rank axis are considered the same rank.
-  const rankGroupTolerance = 1
-
-  const nodeEntries: Array<{id: string; rankVal: number}> = []
-  for (const id of graph.nodes()) {
-    const pos = graph.node(id)
-    if (!pos) continue
-    nodeEntries.push({id, rankVal: pos[rKey]})
-  }
-  nodeEntries.sort((a, b) => a.rankVal - b.rankVal)
-
-  const sortedRanks: Array<[number, string[]]> = []
-  for (const entry of nodeEntries) {
-    const last = sortedRanks[sortedRanks.length - 1]
-    if (last && Math.abs(entry.rankVal - last[0]) <= rankGroupTolerance) {
-      last[1].push(entry.id)
-    } else {
-      sortedRanks.push([entry.rankVal, [entry.id]])
-    }
-  }
-
-  let cumulativeShift = 0
-
-  for (const [, nodeIds] of sortedRanks) {
-    if (cumulativeShift !== 0) {
-      for (const id of nodeIds) {
-        const pos = graph.node(id)
-        pos[rKey] = pos[rKey] + cumulativeShift
-      }
-    }
-
-    if (nodeIds.length <= maxColumns) continue
-
-    nodeIds.sort((a, b) => graph.node(a)[cKey] - graph.node(b)[cKey])
-
-    const cols = maxColumns
-    const rows = Math.ceil(nodeIds.length / cols)
-
-    const cellCross = (rKey === 'y' ? nodeWidth : nodeHeight) + reflowCrossGap
-    const cellRank = (rKey === 'y' ? nodeHeight : nodeWidth) + reflowRankGap
-
-    const positions = nodeIds.map((id) => graph.node(id))
-    const minCross = Math.min(...positions.map((p) => p[cKey]))
-    const maxCross = Math.max(...positions.map((p) => p[cKey]))
-    const crossCenter = (minCross + maxCross) / 2
-
-    const gridCrossWidth = cols * cellCross - reflowCrossGap
-    const gridCrossStart = crossCenter - gridCrossWidth / 2
-
-    const rankCenter = positions[0][rKey]
-
-    for (let i = 0; i < nodeIds.length; i++) {
-      const col = i % cols
-      const row = Math.floor(i / cols)
-      const pos = graph.node(nodeIds[i])
-      pos[cKey] = gridCrossStart + col * cellCross
-      pos[rKey] = rankCenter + row * cellRank
-    }
-
-    const extraRankSpace = (rows - 1) * cellRank
-    cumulativeShift += extraRankSpace
-  }
-}
 
 const selectionRingColor = 'rgba(37, 99, 235, 0.9)'
 const selectionGlowColor = 'rgba(37, 99, 235, 0.55)'
@@ -371,174 +286,53 @@ function refFromKey(key: string): DashboardResourceRef {
   return {group, kind, namespace: namespace || undefined, name}
 }
 
-// GraphOrientation selects which direction dagre lays the topology out in.
-// 'TB' (top-to-bottom, the original/default) reads request flow downward;
-// 'LR' (left-to-right) reads it left-to-right.
+// GraphOrientation selects the layout direction: 'TB' (top-to-bottom, the
+// default) reads request flow downward; 'LR' reads it left-to-right.
 export type GraphOrientation = 'TB' | 'LR'
 
 export const defaultGraphOrientation: GraphOrientation = 'TB'
-
-type HandleSide = 'top' | 'bottom' | 'left' | 'right'
 
 export type GroupNodeData = {
   kind: string
   namespace?: string
   count: number
-  sourceBottomHandleCount: number
-  sourceTopHandleCount: number
-  sourceLeftHandleCount: number
-  sourceRightHandleCount: number
-  targetBottomHandleCount: number
-  targetTopHandleCount: number
-  targetLeftHandleCount: number
-  targetRightHandleCount: number
 }
 
 export type NamespaceGroupNodeData = {
   namespace: string
 }
 
-// rankAxis is the coordinate axis dagre ranks nodes along for a given
-// orientation ('y' for top-to-bottom, 'x' for left-to-right). crossAxis is
-// the perpendicular axis used to order handles spatially within a rank.
-function rankAxis(orientation: GraphOrientation): 'x' | 'y' {
-  return orientation === 'LR' ? 'x' : 'y'
-}
+// NodePositions maps resource keys to the absolute top-left corner of each laid-out node.
+export type NodePositions = Map<string, {x: number; y: number}>
 
-function crossAxis(orientation: GraphOrientation): 'x' | 'y' {
-  return orientation === 'LR' ? 'y' : 'x'
-}
+const maxNodeBorderWidth = 2.6
 
-// forwardSide/backwardSide are the node edges edges exit/enter from when
-// travelling in the "normal" (forward) vs. reversed direction of the rank axis.
-function forwardSide(orientation: GraphOrientation): HandleSide {
-  return orientation === 'LR' ? 'right' : 'bottom'
-}
-
-function backwardSide(orientation: GraphOrientation): HandleSide {
-  return orientation === 'LR' ? 'left' : 'top'
-}
-
-export function buildGraph(
+// buildFlowElements turns laid-out resources into styled React Flow nodes and edges.
+export function buildFlowElements(
   snapshot: DashboardPayload,
+  positions: NodePositions,
   selectedResourceKey: string,
-  colorScheme: ColorScheme = 'light',
-  orientation: GraphOrientation = defaultGraphOrientation,
+  colorScheme: ColorScheme,
 ) {
-  const graph = new dagre.graphlib.Graph()
-  graph.setDefaultEdgeLabel(() => ({}))
-  graph.setGraph({
-    marginx: 40,
-    marginy: 40,
-    edgesep: 70,
-    nodesep: 130,
-    rankdir: orientation,
-    ranksep: 180,
-  })
-
-  snapshot.nodes.forEach((node) => {
-    graph.setNode(resourceKey(node.ref), {
-      height: graphNodeHeight,
-      width: graphNodeWidth,
-    })
-  })
-
-  snapshot.edges.forEach((edge, index) => {
-    const layoutEndpoints = layoutEdgeEndpoints(edge)
-
-    graph.setEdge(layoutEndpoints.source, layoutEndpoints.target, {
-      id: `${edgeKey(edge)}:${index}`,
-    })
-  })
-
-  dagre.layout(graph)
-  reflowWideRanks(graph, orientation)
-
-  const rankKey = rankAxis(orientation)
-  const crossKey = crossAxis(orientation)
-  const forward = forwardSide(orientation)
-  const backward = backwardSide(orientation)
-
-  // Pre-compute edge metadata and sort by opposite endpoint's cross-axis
-  // position so that handle indices are assigned spatially, reducing edge
-  // crossings (X-position for TB layouts, Y-position for LR layouts).
-  const edgeMeta = snapshot.edges.map((edge, index) => {
-    const visualEndpoints = visualEdgeEndpoints(edge)
-    const sourcePosition = graph.node(visualEndpoints.source)
-    const targetPosition = graph.node(visualEndpoints.target)
-    const isBackwardEdge = targetPosition[rankKey] < sourcePosition[rankKey]
-    const sourceSide = isBackwardEdge ? backward : forward
-    const targetSide = isBackwardEdge ? forward : backward
-
-    return {edge, index, visualEndpoints, sourcePosition, targetPosition, sourceSide, targetSide}
-  })
-
-  // Sort by the cross-axis position of the opposite endpoint so handles are ordered spatially.
-  const sortedForSourceHandles = [...edgeMeta].sort(
-    (a, b) => a.targetPosition[crossKey] - b.targetPosition[crossKey],
+  const edgeStyle = relationshipStyle(colorScheme)
+  const edges = snapshot.edges.map(
+    (edge, index) =>
+      ({
+        animated: edgeStyle.animated,
+        id: `${edgeKey(edge)}:${index}`,
+        markerEnd: {type: MarkerType.ArrowClosed, width: 18, height: 18},
+        source: resourceKey(edge.from),
+        style: edgeStyle.lineStyle,
+        target: resourceKey(edge.to),
+      }) satisfies Edge,
   )
-  const sortedForTargetHandles = [...edgeMeta].sort(
-    (a, b) => a.sourcePosition[crossKey] - b.sourcePosition[crossKey],
-  )
-
-  const sourceHandleCounts: Record<HandleSide, Map<string, number>> = {
-    top: new Map(),
-    bottom: new Map(),
-    left: new Map(),
-    right: new Map(),
-  }
-  const targetHandleCounts: Record<HandleSide, Map<string, number>> = {
-    top: new Map(),
-    bottom: new Map(),
-    left: new Map(),
-    right: new Map(),
-  }
-
-  // Assign source handles in order of the opposite endpoint's cross-axis position.
-  const sourceHandleMap = new Map<number, string>()
-  for (const meta of sortedForSourceHandles) {
-    const countMap = sourceHandleCounts[meta.sourceSide]
-    const handleIndex = countMap.get(meta.visualEndpoints.source) ?? 0
-    countMap.set(meta.visualEndpoints.source, handleIndex + 1)
-    sourceHandleMap.set(meta.index, `source-${meta.sourceSide}-${handleIndex}`)
-  }
-
-  // Assign target handles in order of the opposite endpoint's cross-axis position.
-  const targetHandleMap = new Map<number, string>()
-  for (const meta of sortedForTargetHandles) {
-    const countMap = targetHandleCounts[meta.targetSide]
-    const handleIndex = countMap.get(meta.visualEndpoints.target) ?? 0
-    countMap.set(meta.visualEndpoints.target, handleIndex + 1)
-    targetHandleMap.set(meta.index, `target-${meta.targetSide}-${handleIndex}`)
-  }
-
-  const edges = edgeMeta.map((meta) => {
-    const {edge, index, visualEndpoints, sourceSide, targetSide} = meta
-    const edgeStyle = relationshipStyle(colorScheme)
-    // Fall back to a deterministic handle name if, for some reason, an index was
-    // not assigned above (should not happen since every edge is processed).
-    const sourceHandle = sourceHandleMap.get(index) ?? `source-${sourceSide}-0`
-    const targetHandle = targetHandleMap.get(index) ?? `target-${targetSide}-0`
-
-    return {
-      animated: edgeStyle.animated,
-      id: `${edgeKey(edge)}:${index}`,
-      markerEnd: {type: MarkerType.ArrowClosed, width: 18, height: 18},
-      source: visualEndpoints.source,
-      sourceHandle,
-      style: edgeStyle.lineStyle,
-      target: visualEndpoints.target,
-      targetHandle,
-      type: 'smoothstep',
-    } satisfies Edge
-  })
 
   const errorGlow = errorGlowColors[colorScheme]
   const shadow = shadowColors[colorScheme]
 
   const resourceNodes = snapshot.nodes.map((node) => {
     const key = resourceKey(node.ref)
-    const position = graph.node(key)
+    const position = positions.get(key)!
     const tone = nodeColor(node.ref.kind, colorScheme)
     const isSelected = key === selectedResourceKey
     const isGroup = isGroupNodeKey(node.ref.name)
@@ -552,21 +346,10 @@ export function buildGraph(
           kind: node.ref.kind,
           namespace: node.ref.namespace,
           count: groupCount,
-          sourceBottomHandleCount: sourceHandleCounts.bottom.get(key) ?? 0,
-          sourceTopHandleCount: sourceHandleCounts.top.get(key) ?? 0,
-          sourceLeftHandleCount: sourceHandleCounts.left.get(key) ?? 0,
-          sourceRightHandleCount: sourceHandleCounts.right.get(key) ?? 0,
-          targetBottomHandleCount: targetHandleCounts.bottom.get(key) ?? 0,
-          targetTopHandleCount: targetHandleCounts.top.get(key) ?? 0,
-          targetLeftHandleCount: targetHandleCounts.left.get(key) ?? 0,
-          targetRightHandleCount: targetHandleCounts.right.get(key) ?? 0,
         } satisfies GroupNodeData,
         draggable: false,
         id: key,
-        position: {
-          x: position.x - graphNodeWidth / 2,
-          y: position.y - graphNodeHeight / 2,
-        },
+        position: {...position},
         selectable: true,
         style: {
           background: tone.fill,
@@ -588,7 +371,7 @@ export function buildGraph(
       : isSelected
         ? tone.selectedStroke
         : tone.stroke
-    const borderWidth = hasNegativeCondition || isSelected ? 2.6 : 1
+    const borderWidth = hasNegativeCondition || isSelected ? maxNodeBorderWidth : 1
     const selectionRing = isSelected
       ? `0 0 0 4px ${selectionRingColor}, 0 0 24px 2px ${selectionGlowColor}`
       : ''
@@ -608,37 +391,25 @@ export function buildGraph(
         hasNegativeCondition,
         kind: node.ref.kind,
         readinessBadge: serviceReadinessBadge(node),
-        sourceBottomHandleCount: sourceHandleCounts.bottom.get(key) ?? 0,
-        sourceTopHandleCount: sourceHandleCounts.top.get(key) ?? 0,
-        sourceLeftHandleCount: sourceHandleCounts.left.get(key) ?? 0,
-        sourceRightHandleCount: sourceHandleCounts.right.get(key) ?? 0,
-        targetBottomHandleCount: targetHandleCounts.bottom.get(key) ?? 0,
-        targetTopHandleCount: targetHandleCounts.top.get(key) ?? 0,
-        targetLeftHandleCount: targetHandleCounts.left.get(key) ?? 0,
-        targetRightHandleCount: targetHandleCounts.right.get(key) ?? 0,
       },
       draggable: false,
       id: key,
-      position: {
-        x: position.x - graphNodeWidth / 2,
-        y: position.y - graphNodeHeight / 2,
-      },
+      position: {...position},
       selectable: true,
       style: {
         background: isSelected ? tone.selectedFill : tone.fill,
         border: `${borderWidth}px solid ${borderColor}`,
         borderRadius: 22,
         boxShadow,
-        padding: 0,
+        // Keeps the measured node size stable when selection/errors thicken the border.
+        padding: maxNodeBorderWidth - borderWidth,
         width: graphNodeWidth,
       },
       type: 'resource',
     } satisfies Node
   })
 
-  const nodes = applyNamespaceGrouping(resourceNodes, snapshot)
-
-  return {edges, nodes}
+  return {edges, nodes: resourceNodes}
 }
 
 export function applyEdgeHover(edges: Edge[], hoveredKey: string, colorScheme: ColorScheme = 'light'): Edge[] {
@@ -674,89 +445,20 @@ export function applyEdgeHover(edges: Edge[], hoveredKey: string, colorScheme: C
 }
 
 // Padding inside namespace group boxes around child nodes.
-const namespacePadding = {top: 40, right: 24, bottom: 24, left: 24}
+export const namespacePadding = {top: 40, right: 24, bottom: 24, left: 24}
 
-// applyNamespaceGrouping creates parent container nodes for each namespace
-// and re-parents namespaced resource nodes inside them. Cluster-scoped nodes
-// (no namespace) remain ungrouped. When only one namespace is present, grouping
-// is skipped to avoid visual noise.
-export function applyNamespaceGrouping(
-  resourceNodes: Node[],
-  snapshot: DashboardPayload,
-): Node[] {
-  // Collect distinct namespaces from the original snapshot data.
-  const namespaces = new Set<string>()
-  for (const node of snapshot.nodes) {
-    if (node.ref.namespace) {
-      namespaces.add(node.ref.namespace)
-    }
-  }
+export interface GroupRect {
+  ns: string
+  x: number
+  y: number
+  width: number
+  height: number
+  children: Node[]
+}
 
-  // Skip grouping when there's 0 or 1 namespace — no visual benefit.
-  if (namespaces.size <= 1) {
-    return resourceNodes
-  }
-
-  // Build a lookup from node id to its original snapshot data for namespace info.
-  const nodeNamespaceMap = new Map<string, string>()
-  for (const node of snapshot.nodes) {
-    if (node.ref.namespace) {
-      nodeNamespaceMap.set(resourceKey(node.ref), node.ref.namespace)
-    }
-  }
-
-  // Group resource nodes by namespace.
-  const grouped = new Map<string, Node[]>()
-  const ungrouped: Node[] = []
-
-  for (const node of resourceNodes) {
-    const ns = nodeNamespaceMap.get(node.id)
-    if (ns) {
-      const list = grouped.get(ns) ?? []
-      list.push(node)
-      grouped.set(ns, list)
-    } else {
-      ungrouped.push(node)
-    }
-  }
-
-  // Compute bounding boxes for each namespace group.
-  const groupRects: GroupRect[] = []
-
-  for (const [ns, children] of grouped) {
-    if (children.length === 0) continue
-
-    let minX = Infinity
-    let minY = Infinity
-    let maxX = -Infinity
-    let maxY = -Infinity
-
-    for (const child of children) {
-      const childWidth = (child.style?.width as number) ?? graphNodeWidth
-      minX = Math.min(minX, child.position.x)
-      minY = Math.min(minY, child.position.y)
-      maxX = Math.max(maxX, child.position.x + childWidth)
-      maxY = Math.max(maxY, child.position.y + graphNodeHeight)
-    }
-
-    groupRects.push({
-      ns,
-      x: minX - namespacePadding.left,
-      y: minY - namespacePadding.top,
-      width: maxX - minX + namespacePadding.left + namespacePadding.right,
-      height: maxY - minY + namespacePadding.top + namespacePadding.bottom,
-      children,
-    })
-  }
-
-  // Resolve overlaps between namespace group boxes.
-  resolveGroupOverlaps(groupRects)
-
-  // Push cluster-scoped (ungrouped) nodes out of namespace boxes so they
-  // never render inside a namespace container (e.g. GatewayClass).
-  resolveUngroupedOverlaps(ungrouped, groupRects)
-
-  // Create parent nodes and reparent children using resolved positions.
+// nestInNamespaceGroups creates a container node per rect and re-parents its
+// children (given in absolute positions) relative to that container.
+export function nestInNamespaceGroups(groupRects: GroupRect[], ungrouped: Node[]): Node[] {
   const parentNodes: Node[] = []
 
   for (const rect of groupRects) {
@@ -786,143 +488,9 @@ export function applyNamespaceGrouping(
   }
 
   // React Flow requires parents before children in the array.
-  const childNodes: Node[] = []
-  for (const nodes of grouped.values()) {
-    childNodes.push(...nodes)
-  }
+  const childNodes = groupRects.flatMap((rect) => rect.children)
 
   return [...parentNodes, ...ungrouped, ...childNodes]
-}
-
-// Gap between namespace group boxes after overlap resolution.
-const namespaceGroupGap = 24
-
-export interface GroupRect {
-  ns: string
-  x: number
-  y: number
-  width: number
-  height: number
-  children: Node[]
-}
-
-// resolveGroupOverlaps pushes namespace group rectangles apart so they never
-// overlap. It iterates until no overlaps remain, shifting the later rectangle
-// along the axis of least penetration.
-export function resolveGroupOverlaps(rects: GroupRect[]) {
-  if (rects.length < 2) return
-
-  // Sort by Y then X so the shift direction is deterministic and stable.
-  rects.sort((a, b) => a.y - b.y || a.x - b.x)
-
-  const maxIterations = rects.length * rects.length
-  for (let iteration = 0; iteration < maxIterations; iteration++) {
-    let anyOverlap = false
-
-    for (let i = 0; i < rects.length; i++) {
-      for (let j = i + 1; j < rects.length; j++) {
-        const a = rects[i]
-        const b = rects[j]
-
-        const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
-        const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
-
-        if (overlapX <= 0 || overlapY <= 0) continue
-
-        anyOverlap = true
-
-        // Shift along the axis of least penetration.
-        if (overlapX < overlapY) {
-          // Push horizontally.
-          const shift = overlapX + namespaceGroupGap
-          if (a.x <= b.x) {
-            shiftGroup(b, shift, 0)
-          } else {
-            shiftGroup(a, shift, 0)
-          }
-        } else {
-          // Push vertically.
-          const shift = overlapY + namespaceGroupGap
-          if (a.y <= b.y) {
-            shiftGroup(b, 0, shift)
-          } else {
-            shiftGroup(a, 0, shift)
-          }
-        }
-      }
-    }
-
-    if (!anyOverlap) break
-  }
-}
-
-function shiftGroup(rect: GroupRect, dx: number, dy: number) {
-  rect.x += dx
-  rect.y += dy
-
-  // Shift children by the same amount so relative positions stay correct
-  // when reparenting later subtracts the new rect origin.
-  for (const child of rect.children) {
-    child.position = {
-      x: child.position.x + dx,
-      y: child.position.y + dy,
-    }
-  }
-}
-
-// resolveUngroupedOverlaps pushes cluster-scoped nodes (like GatewayClass)
-// out of namespace group boxes so they never visually appear inside one.
-// It iterates until no overlaps remain, because pushing a node out of one box
-// can land it inside another.
-export function resolveUngroupedOverlaps(ungrouped: Node[], rects: GroupRect[]) {
-  if (ungrouped.length === 0 || rects.length === 0) return
-
-  const maxIterations = ungrouped.length * rects.length * 2
-
-  for (const node of ungrouped) {
-    const nodeWidth = (node.style?.width as number) ?? graphNodeWidth
-    const nodeHeight = graphNodeHeight
-
-    for (let iter = 0; iter < maxIterations; iter++) {
-      let pushed = false
-
-      for (const rect of rects) {
-        const overlapX =
-          Math.min(node.position.x + nodeWidth, rect.x + rect.width) -
-          Math.max(node.position.x, rect.x)
-        const overlapY =
-          Math.min(node.position.y + nodeHeight, rect.y + rect.height) -
-          Math.max(node.position.y, rect.y)
-
-        if (overlapX <= 0 || overlapY <= 0) continue
-
-        // Push along the axis of least penetration.
-        if (overlapY <= overlapX) {
-          // Push above or below depending on which is closer.
-          const pushAbove = node.position.y < rect.y + rect.height / 2
-          node.position = {
-            x: node.position.x,
-            y: pushAbove
-              ? rect.y - nodeHeight - namespaceGroupGap
-              : rect.y + rect.height + namespaceGroupGap,
-          }
-        } else {
-          // Push left or right.
-          const pushLeft = node.position.x < rect.x + rect.width / 2
-          node.position = {
-            x: pushLeft
-              ? rect.x - nodeWidth - namespaceGroupGap
-              : rect.x + rect.width + namespaceGroupGap,
-            y: node.position.y,
-          }
-        }
-        pushed = true
-        break // restart rect loop from the beginning
-      }
-
-      if (!pushed) break
-    }
-  }
 }
 
 export function visibleGraphSnapshot(snapshot: DashboardPayload): DashboardPayload {
@@ -996,14 +564,8 @@ export function resolveSelectedKey(snapshot: DashboardPayload, currentSelectedKe
   return ''
 }
 
-function visualEdgeEndpoints(edge: DashboardEdge) {
-  return {
-    source: resourceKey(edge.from),
-    target: resourceKey(edge.to),
-  }
-}
-
-function layoutEdgeEndpoints(edge: DashboardEdge) {
+// layoutEdgeEndpoints reverses "upward" references so layout ranks follow request flow.
+export function layoutEdgeEndpoints(edge: DashboardEdge) {
   if (shouldReverseForLayout(edge)) {
     return {
       source: resourceKey(edge.to),
@@ -1011,7 +573,10 @@ function layoutEdgeEndpoints(edge: DashboardEdge) {
     }
   }
 
-  return visualEdgeEndpoints(edge)
+  return {
+    source: resourceKey(edge.from),
+    target: resourceKey(edge.to),
+  }
 }
 
 function shouldReverseForLayout(edge: DashboardEdge) {

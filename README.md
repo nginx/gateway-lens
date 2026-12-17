@@ -171,7 +171,7 @@ built-in HTTP server exposes this snapshot at `/api/data`, detected issues at
 The [dashboard frontend](dashboard) is a React + TypeScript application
 built with Vite. It receives change notifications via Server-Sent Events and
 fetches `/api/data` on demand, rendering the topology using React Flow with
-automatic dagre layout.
+automatic ELK layout.
 
 ## Developer Commands
 

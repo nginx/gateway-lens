@@ -11,7 +11,8 @@ automatically when `gateway-lens` starts.
 | --------------- | ---------------------------------------------------- |
 | UI framework    | [React 19](https://react.dev/) + TypeScript          |
 | Graph rendering | [@xyflow/react](https://reactflow.dev/) (React Flow) |
-| Graph layout    | [dagre](https://github.com/dagrejs/dagre)            |
+| Graph layout    | [ELK](https://eclipse.dev/elk/) via [elkjs](https://github.com/kieler/elkjs), in a Web Worker |
+| UI primitives   | [Radix](https://www.radix-ui.com/primitives) (filter dropdown menu, styled with app CSS) |
 | Build tool      | [Vite](https://vite.dev/)                            |
 | Linting         | ESLint with typescript-eslint (type-aware rules)      |
 
@@ -22,9 +23,9 @@ automatically when `gateway-lens` starts.
 2. The response is a JSON payload containing **nodes** (Gateway API resources),
    **edges** (relationships between them), **conditions** (resource status), and
    **annotations** (policy metadata).
-3. Dagre computes an automatic top-to-bottom layout, and React Flow renders the
-   graph with pan, zoom, and selection.
-4. Clicking a node opens the **Inspector** sidebar showing the resource's
+3. The header shows compact counts of the core resource kinds (GatewayClasses, Gateways, Routes, ReferenceGrants). Any policy and extension kinds present are listed behind a "+N more" button.
+4. ELK computes a layered layout (top-to-bottom or left-to-right) that groups resources into namespace boxes and wraps wide rows to keep the drawing close to the screen's shape. React Flow renders the graph with pan, zoom, and selection.
+5. Clicking a node opens the **Inspector** sidebar showing the resource's
    identity, attributes, relationships, conditions, annotations, and raw YAML
    manifest.
 

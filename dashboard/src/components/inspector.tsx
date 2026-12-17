@@ -16,6 +16,8 @@ limitations under the License.
 
 import type {ReactNode} from 'react'
 import type {DashboardEdge, DashboardNode, DashboardResourceRef} from '../types'
+import {formatResource} from '../graph/graph'
+import {humanizeAttributeLabel, splitRelationships} from '../graph/inspect'
 
 interface InspectorItem {
   label: string
@@ -54,16 +56,6 @@ export function InspectorList({items}: {items: InspectorItem[]}) {
   )
 }
 
-function humanizeAttributeLabel(label: string): string {
-  if (label.includes(' ')) {
-    return label
-  }
-  const spaced = label
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
-}
-
 export function renderAttributes(node: DashboardNode) {
   const entries = Object.entries(node.attributes ?? {})
   if (!entries.length) {
@@ -85,10 +77,6 @@ function resourceKey(ref: DashboardResourceRef) {
 
 function edgeKey(edge: DashboardEdge) {
   return `${resourceKey(edge.from)}->${resourceKey(edge.to)}:${edge.type}:${edge.detail}`
-}
-
-function formatResource(ref: DashboardResourceRef) {
-  return ref.namespace ? `${ref.namespace}/${ref.name}` : ref.name
 }
 
 function RelationshipGroup({
@@ -126,17 +114,7 @@ export function renderRelationships(edges: DashboardEdge[], selectedNode: Dashbo
     return <div className="empty-state">No relationships for this resource.</div>
   }
 
-  const selectedNodeKey = resourceKey(selectedNode.ref)
-  const incoming: DashboardEdge[] = []
-  const outgoing: DashboardEdge[] = []
-
-  for (const edge of edges) {
-    if (resourceKey(edge.to) === selectedNodeKey) {
-      incoming.push(edge)
-    } else {
-      outgoing.push(edge)
-    }
-  }
+  const {incoming, outgoing} = splitRelationships(edges, selectedNode)
 
   return (
     <div className="relationship-groups">
@@ -184,5 +162,59 @@ export function renderDiagnostics(node: DashboardNode) {
         </div>
       ))}
     </div>
+  )
+}
+
+export function InspectorPanel({
+  selectedNode,
+  relatedEdges,
+  hasData,
+}: {
+  selectedNode: DashboardNode | null
+  relatedEdges: DashboardEdge[]
+  hasData: boolean
+}) {
+  return (
+    <aside className="inspector-panel">
+      <div className="panel-header">
+        <div>
+          <p className="panel-kicker">Inspector</p>
+          <h2>{selectedNode ? formatResource(selectedNode.ref) : 'No resource selected'}</h2>
+        </div>
+      </div>
+
+      {selectedNode ? (
+        <>
+          <InspectorSection title="Identity">
+            <InspectorList
+              items={[
+                {label: 'Kind', value: selectedNode.ref.kind},
+                {label: 'Name', value: selectedNode.ref.name},
+                {label: 'Namespace', value: selectedNode.ref.namespace || '-'},
+                {label: 'API Group', value: selectedNode.ref.group || 'core'},
+              ]}
+            />
+          </InspectorSection>
+
+          {hasAttributes(selectedNode) ? (
+            <InspectorSection title="Attributes">{renderAttributes(selectedNode)}</InspectorSection>
+          ) : null}
+
+          {selectedNode.ref.kind !== 'Service' ? (
+            <InspectorSection title="Conditions">{renderConditions(selectedNode)}</InspectorSection>
+          ) : null}
+
+          {hasDiagnostics(selectedNode) ? (
+            <InspectorSection title="Diagnostics">{renderDiagnostics(selectedNode)}</InspectorSection>
+          ) : null}
+
+          <InspectorSection title="Relationships">{renderRelationships(relatedEdges, selectedNode)}</InspectorSection>
+        </>
+      ) : (
+        <div className="empty-state">
+          {hasData ? 'Click a resource in the graph to inspect it.' : 'Waiting for topology data.'}
+        </div>
+      )}
+    </aside>
   )
 }

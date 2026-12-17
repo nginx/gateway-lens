@@ -14,6 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import {useState} from 'react'
+
 import type {DashboardIssue, DashboardResourceRef} from '../types'
 
 export function formatIssueResource(ref: DashboardResourceRef): string {
@@ -88,5 +90,34 @@ export function IssuesPanel({
         </li>
       ))}
     </ul>
+  )
+}
+
+export function IssuesBar({
+  issues,
+  onSelectResource,
+}: {
+  issues: DashboardIssue[]
+  onSelectResource: (ref: DashboardResourceRef) => void
+}) {
+  const [open, setOpen] = useState(false)
+
+  if (issues.length === 0) return null
+
+  return (
+    <section className="issues-bar" aria-label="Detected issues">
+      <button className="issues-bar-toggle" onClick={() => setOpen((prev) => !prev)} type="button">
+        <span className="issues-bar-header">
+          <span className="issues-bar-title">Issues</span>
+          <span className="issues-bar-count">{issues.length}</span>
+        </span>
+        <span className="issues-bar-chevron">{open ? '▾' : '▸'}</span>
+      </button>
+      {open ? (
+        <div className="issues-bar-body">
+          <IssuesPanel issues={issues} onSelectResource={onSelectResource} />
+        </div>
+      ) : null}
+    </section>
   )
 }

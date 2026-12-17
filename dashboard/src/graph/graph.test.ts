@@ -16,39 +16,34 @@ limitations under the License.
 
 import {describe, expect, it, vi} from 'vitest'
 
-import dagre from 'dagre'
-import type {DashboardEdge, DashboardNode, DashboardPayload, DashboardResourceRef} from '../types'
 import type {Node} from '@xyflow/react'
+import type {ColorScheme} from '../state/colorScheme'
+import type {DashboardEdge, DashboardNode, DashboardPayload, DashboardResourceRef} from '../types'
 
-import type {GroupRect} from './graph'
 import {
   apiURL,
   applyCollapsing,
   applyEdgeHover,
   applyFilters,
   applyGatewayClassFilter,
-  applyNamespaceGrouping,
-  buildGraph,
+  buildFlowElements,
   buildSelectedResourceYAML,
   collapseGroupKey,
   edgeKey,
   formatResource,
-  graphNodeHeight,
-  graphNodeWidth,
-  rankRowMaxColumns,
-  reflowWideRanks,
   groupNodeCollapseThreshold,
   groupNodeKey,
   isGroupNodeKey,
   isNamespaceGroupNodeId,
   matchesSearch,
   namespaceGroupNodeId,
+  nestInNamespaceGroups,
   nodeHasNegativeCondition,
-  resolveGroupOverlaps,
   resolveSelectedKey,
-  resolveUngroupedOverlaps,
   resourceKey,
   visibleGraphSnapshot,
+  type GroupRect,
+  type NodePositions,
 } from './graph'
 
 // ---------------------------------------------------------------------------
@@ -723,12 +718,17 @@ describe('apiURL', () => {
 })
 
 // ---------------------------------------------------------------------------
-// buildGraph
+// buildFlowElements
 // ---------------------------------------------------------------------------
 
-describe('buildGraph', () => {
+// buildGraph styles a snapshot with every node placed in a simple row.
+function buildGraph(snapshot: DashboardPayload, selectedKey: string, colorScheme: ColorScheme = 'light') {
+  const positions: NodePositions = new Map(snapshot.nodes.map((node, i) => [resourceKey(node.ref), {x: i * 300, y: 0}]))
+  return buildFlowElements(snapshot, positions, selectedKey, colorScheme)
+}
+
+describe('buildFlowElements', () => {
   it('produces nodes and edges for a basic snapshot', () => {
-    // Edge refs must exactly match node refs (same namespace) for dagre layout to work.
     const gc = makeNode('GatewayClass', 'gc-1')
     const gw = makeNode('Gateway', 'gw-1', 'default')
     const edge: DashboardEdge = {
@@ -744,12 +744,30 @@ describe('buildGraph', () => {
     expect(graph.edges).toHaveLength(1)
   })
 
-  it('assigns position to each node', () => {
-    const snapshot = makePayload([makeNode('Gateway', 'gw-1', 'default')])
-    const graph = buildGraph(snapshot, '')
+  it('places each node at its laid-out top-left position', () => {
+    const gw = makeNode('Gateway', 'gw-1', 'default')
+    const positions: NodePositions = new Map([[resourceKey(gw.ref), {x: 12, y: 34}]])
+    const graph = buildFlowElements(makePayload([gw]), positions, '', 'light')
 
-    expect(graph.nodes[0].position.x).toBeTypeOf('number')
-    expect(graph.nodes[0].position.y).toBeTypeOf('number')
+    expect(graph.nodes[0].position).toEqual({x: 12, y: 34})
+  })
+
+  it('connects edges from the visual source to the visual target', () => {
+    const gc = makeNode('GatewayClass', 'gc-1')
+    const gw = makeNode('Gateway', 'gw-1', 'default')
+    const edge: DashboardEdge = {from: gw.ref, to: gc.ref, type: 'relationship', detail: 'gatewayClass'}
+    const graph = buildGraph(makePayload([gc, gw], [edge]), '')
+
+    expect(graph.edges[0].source).toBe(resourceKey(gw.ref))
+    expect(graph.edges[0].target).toBe(resourceKey(gc.ref))
+  })
+
+  it('keeps the card outer size stable when selection thickens the border', () => {
+    const node = makeNode('Gateway', 'gw-1', 'default')
+    const key = resourceKey(node.ref)
+    const outer = (n: Node) => flowNodeBorderWidth(n) + Number(n.style?.padding ?? 0)
+
+    expect(outer(buildGraph(makePayload([node]), key).nodes[0])).toBe(outer(buildGraph(makePayload([node]), '').nodes[0]))
   })
 
   it('marks a node as selected', () => {
@@ -859,59 +877,10 @@ describe('buildGraph', () => {
     expect(flowNodeBorderWidth(graph.nodes[0])).toBeGreaterThan(1)
   })
 
-  it('sets smoothstep edge type', () => {
-    const snapshot = makePayload(
-      [makeNode('Gateway', 'gw-1', 'default'), makeNode('HTTPRoute', 'route-1', 'default')],
-      [makeEdge('Gateway', 'gw-1', 'HTTPRoute', 'route-1', 'listener', 'default')],
-    )
-    const graph = buildGraph(snapshot, '')
-    expect(graph.edges[0].type).toBe('smoothstep')
-  })
-
   it('disables dragging on all nodes', () => {
     const snapshot = makePayload([makeNode('Gateway', 'gw-1', 'default')])
     const graph = buildGraph(snapshot, '')
     expect(graph.nodes[0].draggable).toBe(false)
-  })
-
-  it('creates namespace group nodes when multiple namespaces are present', () => {
-    const gw = makeNode('Gateway', 'gw-1', 'ns-a')
-    const route = makeNode('HTTPRoute', 'route-1', 'ns-b')
-    const edge: DashboardEdge = {
-      from: gw.ref,
-      to: route.ref,
-      type: 'relationship',
-      detail: 'parentRef',
-    }
-    const snapshot = makePayload([gw, route], [edge])
-    const graph = buildGraph(snapshot, '')
-
-    const nsGroupNodes = graph.nodes.filter((n) => n.type === 'namespaceGroup')
-    expect(nsGroupNodes).toHaveLength(2)
-
-    // Child nodes should have parentId set.
-    const childNodes = graph.nodes.filter((n) => n.type === 'resource')
-    expect(childNodes).toHaveLength(2)
-    for (const child of childNodes) {
-      expect(child.parentId).toBeDefined()
-      expect(isNamespaceGroupNodeId(child.parentId!)).toBe(true)
-    }
-  })
-
-  it('skips namespace grouping with a single namespace', () => {
-    const snapshot = makePayload([
-      makeNode('Gateway', 'gw-1', 'default'),
-      makeNode('HTTPRoute', 'route-1', 'default'),
-    ])
-    const graph = buildGraph(snapshot, '')
-
-    const nsGroupNodes = graph.nodes.filter((n) => n.type === 'namespaceGroup')
-    expect(nsGroupNodes).toHaveLength(0)
-  })
-
-  it('defaults to the light scheme when none is provided', () => {
-    const snapshot = makePayload([makeNode('Gateway', 'gw-1', 'default')])
-    expect(buildGraph(snapshot, '')).toEqual(buildGraph(snapshot, '', 'light'))
   })
 
   it('applies dark-scheme colors to node fill/stroke', () => {
@@ -951,93 +920,6 @@ describe('buildGraph', () => {
 
     expect(lightBoxShadow).toContain('37, 99, 235')
     expect(darkBoxShadow).toContain('37, 99, 235')
-  })
-
-  it('defaults to top-to-bottom orientation when none is provided', () => {
-    const snapshot = makePayload([
-      makeNode('Gateway', 'gw-1', 'default'),
-      makeNode('HTTPRoute', 'route-1', 'default'),
-    ])
-    expect(buildGraph(snapshot, '', 'light')).toEqual(buildGraph(snapshot, '', 'light', 'TB'))
-  })
-
-  it('lays out nodes left-to-right when orientation is LR', () => {
-    const gw = makeNode('Gateway', 'gw-1', 'default')
-    const route = makeNode('HTTPRoute', 'route-1', 'default')
-    const edge = makeEdge('Gateway', 'gw-1', 'HTTPRoute', 'route-1', 'listener', 'default')
-    const snapshot = makePayload([gw, route], [edge])
-
-    const tbGraph = buildGraph(snapshot, '', 'light', 'TB')
-    const lrGraph = buildGraph(snapshot, '', 'light', 'LR')
-
-    const tbGw = tbGraph.nodes.find((n) => n.id === resourceKey(gw.ref))!
-    const tbRoute = tbGraph.nodes.find((n) => n.id === resourceKey(route.ref))!
-    const lrGw = lrGraph.nodes.find((n) => n.id === resourceKey(gw.ref))!
-    const lrRoute = lrGraph.nodes.find((n) => n.id === resourceKey(route.ref))!
-
-    // In TB layout, ranked nodes are separated primarily along the y-axis.
-    expect(tbGw.position.y).not.toEqual(tbRoute.position.y)
-    // In LR layout, ranked nodes are separated primarily along the x-axis.
-    expect(lrGw.position.x).not.toEqual(lrRoute.position.x)
-  })
-
-  it('assigns left/right handle sides to edges in LR orientation', () => {
-    const gw = makeNode('Gateway', 'gw-1', 'default')
-    const route = makeNode('HTTPRoute', 'route-1', 'default')
-    const edge = makeEdge('Gateway', 'gw-1', 'HTTPRoute', 'route-1', 'listener', 'default')
-    const snapshot = makePayload([gw, route], [edge])
-
-    const graph = buildGraph(snapshot, '', 'light', 'LR')
-    const flowEdge = graph.edges[0]
-
-    expect(String(flowEdge.sourceHandle)).toContain('right')
-    expect(String(flowEdge.targetHandle)).toContain('left')
-  })
-
-  it('populates left/right handle counts on resource node data in LR orientation', () => {
-    const gw = makeNode('Gateway', 'gw-1', 'default')
-    const route = makeNode('HTTPRoute', 'route-1', 'default')
-    const edge = makeEdge('Gateway', 'gw-1', 'HTTPRoute', 'route-1', 'listener', 'default')
-    const snapshot = makePayload([gw, route], [edge])
-
-    const graph = buildGraph(snapshot, '', 'light', 'LR')
-    const gwNode = graph.nodes.find((n) => n.id === resourceKey(gw.ref))!
-    const routeNode = graph.nodes.find((n) => n.id === resourceKey(route.ref))!
-
-    expect(gwNode.data.sourceRightHandleCount).toBe(1)
-    expect(gwNode.data.sourceTopHandleCount).toBe(0)
-    expect(gwNode.data.sourceBottomHandleCount).toBe(0)
-    expect(routeNode.data.targetLeftHandleCount).toBe(1)
-    expect(routeNode.data.targetTopHandleCount).toBe(0)
-    expect(routeNode.data.targetBottomHandleCount).toBe(0)
-  })
-
-  it('keeps namespace grouping correct under LR orientation', () => {
-    const gw = makeNode('Gateway', 'gw-1', 'ns-a')
-    const route = makeNode('HTTPRoute', 'route-1', 'ns-b')
-    const edge: DashboardEdge = {
-      from: gw.ref,
-      to: route.ref,
-      type: 'relationship',
-      detail: 'parentRef',
-    }
-    const snapshot = makePayload([gw, route], [edge])
-    const graph = buildGraph(snapshot, '', 'light', 'LR')
-
-    const nsGroupNodes = graph.nodes.filter((n) => n.type === 'namespaceGroup')
-    expect(nsGroupNodes).toHaveLength(2)
-
-    const childNodes = graph.nodes.filter((n) => n.type === 'resource')
-    expect(childNodes).toHaveLength(2)
-    for (const child of childNodes) {
-      expect(child.parentId).toBeDefined()
-      expect(isNamespaceGroupNodeId(child.parentId!)).toBe(true)
-      // Child position must stay within its namespace group's bounds.
-      const parent = nsGroupNodes.find((n) => n.id === child.parentId)!
-      expect(child.position.x).toBeGreaterThanOrEqual(0)
-      expect(child.position.y).toBeGreaterThanOrEqual(0)
-      expect(parent.style?.width).toBeTypeOf('number')
-    }
   })
 })
 
@@ -1160,496 +1042,23 @@ describe('isNamespaceGroupNodeId', () => {
 })
 
 // ---------------------------------------------------------------------------
-// applyNamespaceGrouping
+// nestInNamespaceGroups
 // ---------------------------------------------------------------------------
 
-describe('applyNamespaceGrouping', () => {
-  it('returns nodes unchanged when only one namespace exists', () => {
-    const nodes = [
-      {id: 'node-1', position: {x: 0, y: 0}, data: {}},
-      {id: 'node-2', position: {x: 100, y: 0}, data: {}},
-    ]
-    const snapshot = makePayload([
-      makeNode('Gateway', 'gw-1', 'default'),
-      makeNode('HTTPRoute', 'route-1', 'default'),
-    ])
+describe('nestInNamespaceGroups', () => {
+  it('re-parents children relative to their container and lists parents first', () => {
+    const child: Node = {id: 'child', position: {x: 130, y: 250}, data: {}}
+    const loose: Node = {id: 'loose', position: {x: 0, y: 0}, data: {}}
+    const rect: GroupRect = {ns: 'ns-a', x: 100, y: 200, width: 300, height: 200, children: [child]}
 
-    const result = applyNamespaceGrouping(nodes, snapshot)
-    expect(result).toBe(nodes) // same reference — no grouping applied
-  })
+    const result = nestInNamespaceGroups([rect], [loose])
 
-  it('returns nodes unchanged when no namespaces exist', () => {
-    const nodes = [{id: 'node-1', position: {x: 0, y: 0}, data: {}}]
-    const snapshot = makePayload([makeNode('GatewayClass', 'gc-1')])
-
-    const result = applyNamespaceGrouping(nodes, snapshot)
-    expect(result).toBe(nodes)
-  })
-
-  it('creates namespace group parent nodes for multiple namespaces', () => {
-    const gw = makeNode('Gateway', 'gw-1', 'ns-a')
-    const route = makeNode('HTTPRoute', 'route-1', 'ns-b')
-    const snapshot = makePayload([gw, route])
-
-    const flowNodes = [
-      {id: resourceKey(gw.ref), position: {x: 50, y: 50}, data: {}, style: {width: 232}},
-      {id: resourceKey(route.ref), position: {x: 50, y: 300}, data: {}, style: {width: 232}},
-    ]
-
-    const result = applyNamespaceGrouping(flowNodes, snapshot)
-
-    // Should have 2 parent group nodes + 2 child nodes = 4 total
-    expect(result).toHaveLength(4)
-
-    const nsGroupNodes = result.filter((n) => isNamespaceGroupNodeId(n.id))
-    expect(nsGroupNodes).toHaveLength(2)
-    expect(nsGroupNodes[0].type).toBe('namespaceGroup')
-    expect(nsGroupNodes[1].type).toBe('namespaceGroup')
-  })
-
-  it('assigns parentId to namespaced child nodes', () => {
-    const gw = makeNode('Gateway', 'gw-1', 'ns-a')
-    const route = makeNode('HTTPRoute', 'route-1', 'ns-b')
-    const snapshot = makePayload([gw, route])
-
-    const flowNodes = [
-      {id: resourceKey(gw.ref), position: {x: 50, y: 50}, data: {}, style: {width: 232}},
-      {id: resourceKey(route.ref), position: {x: 50, y: 300}, data: {}, style: {width: 232}},
-    ]
-
-    const result = applyNamespaceGrouping(flowNodes, snapshot)
-
-    const gwNode = result.find((n) => n.id === resourceKey(gw.ref))!
-    expect(gwNode.parentId).toBe(namespaceGroupNodeId('ns-a'))
-
-    const routeNode = result.find((n) => n.id === resourceKey(route.ref))!
-    expect(routeNode.parentId).toBe(namespaceGroupNodeId('ns-b'))
-  })
-
-  it('converts child positions to relative coordinates', () => {
-    const gw = makeNode('Gateway', 'gw-1', 'ns-a')
-    const route = makeNode('HTTPRoute', 'route-1', 'ns-b')
-    const snapshot = makePayload([gw, route])
-
-    const flowNodes = [
-      {id: resourceKey(gw.ref), position: {x: 100, y: 200}, data: {}, style: {width: 232}},
-      {id: resourceKey(route.ref), position: {x: 100, y: 500}, data: {}, style: {width: 232}},
-    ]
-
-    const result = applyNamespaceGrouping(flowNodes, snapshot)
-
-    // Children should have relative positions (>= 0) within their parent.
-    const gwNode = result.find((n) => n.id === resourceKey(gw.ref))!
-    expect(gwNode.position.x).toBeGreaterThanOrEqual(0)
-    expect(gwNode.position.y).toBeGreaterThanOrEqual(0)
-  })
-
-  it('places parent nodes before children in the array', () => {
-    const gw = makeNode('Gateway', 'gw-1', 'ns-a')
-    const route = makeNode('HTTPRoute', 'route-1', 'ns-b')
-    const snapshot = makePayload([gw, route])
-
-    const flowNodes = [
-      {id: resourceKey(gw.ref), position: {x: 0, y: 0}, data: {}, style: {width: 232}},
-      {id: resourceKey(route.ref), position: {x: 0, y: 300}, data: {}, style: {width: 232}},
-    ]
-
-    const result = applyNamespaceGrouping(flowNodes, snapshot)
-
-    // Find indices: all namespace group nodes should come before any child node.
-    const groupIndices = result
-      .map((n, i) => ({id: n.id, i}))
-      .filter((x) => isNamespaceGroupNodeId(x.id))
-      .map((x) => x.i)
-
-    const childIndices = result
-      .map((n, i) => ({id: n.id, i}))
-      .filter((x) => x.id === resourceKey(gw.ref) || x.id === resourceKey(route.ref))
-      .map((x) => x.i)
-
-    const maxGroupIndex = Math.max(...groupIndices)
-    const minChildIndex = Math.min(...childIndices)
-    expect(maxGroupIndex).toBeLessThan(minChildIndex)
-  })
-
-  it('leaves cluster-scoped nodes ungrouped', () => {
-    const gc = makeNode('GatewayClass', 'gc-1') // no namespace
-    const gw = makeNode('Gateway', 'gw-1', 'ns-a')
-    const route = makeNode('HTTPRoute', 'route-1', 'ns-b')
-    const snapshot = makePayload([gc, gw, route])
-
-    const flowNodes = [
-      {id: resourceKey(gc.ref), position: {x: 0, y: 0}, data: {}, style: {width: 232}},
-      {id: resourceKey(gw.ref), position: {x: 0, y: 200}, data: {}, style: {width: 232}},
-      {id: resourceKey(route.ref), position: {x: 0, y: 400}, data: {}, style: {width: 232}},
-    ]
-
-    const result = applyNamespaceGrouping(flowNodes, snapshot)
-
-    const gcNode = result.find((n) => n.id === resourceKey(gc.ref))!
-    expect(gcNode.parentId).toBeUndefined()
-  })
-
-  it('sizes parent node to enclose all children with padding', () => {
-    const gw1 = makeNode('Gateway', 'gw-1', 'ns-a')
-    const gw2 = makeNode('Gateway', 'gw-2', 'ns-a')
-    const route = makeNode('HTTPRoute', 'route-1', 'ns-b')
-    const snapshot = makePayload([gw1, gw2, route])
-
-    const flowNodes = [
-      {id: resourceKey(gw1.ref), position: {x: 0, y: 0}, data: {}, style: {width: 232}},
-      {id: resourceKey(gw2.ref), position: {x: 300, y: 0}, data: {}, style: {width: 232}},
-      {id: resourceKey(route.ref), position: {x: 0, y: 400}, data: {}, style: {width: 232}},
-    ]
-
-    const result = applyNamespaceGrouping(flowNodes, snapshot)
-
-    const nsAGroup = result.find((n) => n.id === namespaceGroupNodeId('ns-a'))!
-    // Parent should be wider than a single node to enclose both gw-1 and gw-2.
-    expect((nsAGroup.style?.width as number)).toBeGreaterThan(300)
-    expect((nsAGroup.style?.height as number)).toBeGreaterThan(0)
-  })
-
-  it('resolves overlapping namespace groups', () => {
-    // Two namespaces whose nodes produce overlapping bounding boxes.
-    const gw = makeNode('Gateway', 'gw-1', 'ns-a')
-    const route = makeNode('HTTPRoute', 'route-1', 'ns-b')
-    const snapshot = makePayload([gw, route])
-
-    // Both nodes at the same position — their group boxes will overlap.
-    const flowNodes = [
-      {id: resourceKey(gw.ref), position: {x: 50, y: 50}, data: {}, style: {width: 232}},
-      {id: resourceKey(route.ref), position: {x: 50, y: 50}, data: {}, style: {width: 232}},
-    ]
-
-    const result = applyNamespaceGrouping(flowNodes, snapshot)
-
-    const nsAGroup = result.find((n) => n.id === namespaceGroupNodeId('ns-a'))!
-    const nsBGroup = result.find((n) => n.id === namespaceGroupNodeId('ns-b'))!
-
-    // Groups should not overlap after resolution.
-    const aRight = nsAGroup.position.x + (nsAGroup.style?.width as number)
-    const bRight = nsBGroup.position.x + (nsBGroup.style?.width as number)
-    const aBottom = nsAGroup.position.y + (nsAGroup.style?.height as number)
-    const bBottom = nsBGroup.position.y + (nsBGroup.style?.height as number)
-
-    const overlapX = Math.min(aRight, bRight) - Math.max(nsAGroup.position.x, nsBGroup.position.x)
-    const overlapY = Math.min(aBottom, bBottom) - Math.max(nsAGroup.position.y, nsBGroup.position.y)
-
-    const overlaps = overlapX > 0 && overlapY > 0
-    expect(overlaps).toBe(false)
-  })
-
-  it('pushes cluster-scoped nodes out of namespace boxes', () => {
-    const gc = makeNode('GatewayClass', 'gc-1') // no namespace — cluster-scoped
-    const gw = makeNode('Gateway', 'gw-1', 'ns-a')
-    const route = makeNode('HTTPRoute', 'route-1', 'ns-b')
-    const snapshot = makePayload([gc, gw, route])
-
-    // Place the GatewayClass inside what will become ns-a's bounding box.
-    const flowNodes = [
-      {id: resourceKey(gc.ref), position: {x: 50, y: 60}, data: {}, style: {width: 232}},
-      {id: resourceKey(gw.ref), position: {x: 50, y: 50}, data: {}, style: {width: 232}},
-      {id: resourceKey(route.ref), position: {x: 50, y: 400}, data: {}, style: {width: 232}},
-    ]
-
-    const result = applyNamespaceGrouping(flowNodes, snapshot)
-
-    const gcNode = result.find((n) => n.id === resourceKey(gc.ref))!
-    expect(gcNode.parentId).toBeUndefined() // still ungrouped
-
-    // The GatewayClass node should NOT overlap any namespace group box.
-    const nsGroups = result.filter((n) => isNamespaceGroupNodeId(n.id))
-    for (const nsGroup of nsGroups) {
-      const gw = nsGroup.style?.width as number
-      const gh = nsGroup.style?.height as number
-      const overlapX = Math.min(gcNode.position.x + graphNodeWidth, nsGroup.position.x + gw) -
-        Math.max(gcNode.position.x, nsGroup.position.x)
-      const overlapY = Math.min(gcNode.position.y + graphNodeHeight, nsGroup.position.y + gh) -
-        Math.max(gcNode.position.y, nsGroup.position.y)
-      const overlaps = overlapX > 0 && overlapY > 0
-      expect(overlaps).toBe(false)
-    }
+    expect(result.map((n) => n.id)).toEqual([namespaceGroupNodeId('ns-a'), 'loose', 'child'])
+    expect(result[0]).toMatchObject({type: 'namespaceGroup', position: {x: 100, y: 200}, style: {width: 300, height: 200}})
+    expect(child.parentId).toBe(namespaceGroupNodeId('ns-a'))
+    expect(child.position).toEqual({x: 30, y: 50})
+    expect(loose.parentId).toBeUndefined()
   })
 })
 
-// ---------------------------------------------------------------------------
-// resolveGroupOverlaps
-// ---------------------------------------------------------------------------
 
-describe('resolveGroupOverlaps', () => {
-  function makeRect(ns: string, x: number, y: number, width: number, height: number): GroupRect {
-    return {ns, x, y, width, height, children: []}
-  }
-
-  function rectsOverlap(a: GroupRect, b: GroupRect) {
-    const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
-    const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
-    return overlapX > 0 && overlapY > 0
-  }
-
-  it('does nothing when there is only one group', () => {
-    const rects = [makeRect('ns-a', 0, 0, 200, 150)]
-    resolveGroupOverlaps(rects)
-    expect(rects[0].x).toBe(0)
-    expect(rects[0].y).toBe(0)
-  })
-
-  it('does nothing when groups do not overlap', () => {
-    const rects = [
-      makeRect('ns-a', 0, 0, 100, 100),
-      makeRect('ns-b', 200, 0, 100, 100),
-    ]
-    resolveGroupOverlaps(rects)
-    // No shift needed.
-    expect(rects[0].x).toBe(0)
-    expect(rects[1].x).toBe(200)
-  })
-
-  it('separates fully overlapping groups', () => {
-    const rects = [
-      makeRect('ns-a', 0, 0, 200, 150),
-      makeRect('ns-b', 0, 0, 200, 150),
-    ]
-    resolveGroupOverlaps(rects)
-    expect(rectsOverlap(rects[0], rects[1])).toBe(false)
-  })
-
-  it('separates partially overlapping groups', () => {
-    const rects = [
-      makeRect('ns-a', 0, 0, 200, 150),
-      makeRect('ns-b', 100, 50, 200, 150),
-    ]
-    resolveGroupOverlaps(rects)
-    expect(rectsOverlap(rects[0], rects[1])).toBe(false)
-  })
-
-  it('resolves three-way overlaps', () => {
-    const rects = [
-      makeRect('ns-a', 0, 0, 200, 150),
-      makeRect('ns-b', 50, 30, 200, 150),
-      makeRect('ns-c', 100, 60, 200, 150),
-    ]
-    resolveGroupOverlaps(rects)
-
-    for (let i = 0; i < rects.length; i++) {
-      for (let j = i + 1; j < rects.length; j++) {
-        expect(rectsOverlap(rects[i], rects[j])).toBe(false)
-      }
-    }
-  })
-
-  it('shifts children along with the group', () => {
-    const child = {id: 'child-1', position: {x: 50, y: 50}, data: {}} as Node
-    const rects: GroupRect[] = [
-      makeRect('ns-a', 0, 0, 200, 150),
-      {ns: 'ns-b', x: 0, y: 0, width: 200, height: 150, children: [child]},
-    ]
-    const originalChildX = child.position.x
-    const originalChildY = child.position.y
-
-    resolveGroupOverlaps(rects)
-
-    // The child should have shifted by the same amount as its group.
-    const groupShiftedX = rects[1].x !== 0
-    const groupShiftedY = rects[1].y !== 0
-
-    if (groupShiftedX) {
-      expect(child.position.x).not.toBe(originalChildX)
-    }
-    if (groupShiftedY) {
-      expect(child.position.y).not.toBe(originalChildY)
-    }
-  })
-})
-
-// ---------------------------------------------------------------------------
-// reflowWideRanks
-// ---------------------------------------------------------------------------
-
-describe('reflowWideRanks', () => {
-  function makeGraph(nodePositions: Record<string, {x: number; y: number}>) {
-    const graph = new dagre.graphlib.Graph()
-    graph.setDefaultEdgeLabel(() => ({}))
-    graph.setGraph({})
-    for (const [id, pos] of Object.entries(nodePositions)) {
-      graph.setNode(id, {x: pos.x, y: pos.y, width: graphNodeWidth, height: graphNodeHeight})
-    }
-    return graph
-  }
-
-  it('does nothing when all ranks have <= maxColumns nodes', () => {
-    // 3 nodes in one rank (TB), below default threshold of 5
-    const graph = makeGraph({
-      a: {x: 0, y: 100},
-      b: {x: 300, y: 100},
-      c: {x: 600, y: 100},
-    })
-    reflowWideRanks(graph, 'TB')
-    // Positions unchanged
-    expect(graph.node('a').x).toBe(0)
-    expect(graph.node('b').x).toBe(300)
-    expect(graph.node('c').x).toBe(600)
-    expect(graph.node('a').y).toBe(100)
-  })
-
-  it('wraps a wide rank into multiple rows (TB orientation)', () => {
-    // 7 nodes all at y=100 — should wrap into rows of rankRowMaxColumns
-    const positions: Record<string, {x: number; y: number}> = {}
-    for (let i = 0; i < 7; i++) {
-      positions[`n${i}`] = {x: i * 300, y: 100}
-    }
-    const graph = makeGraph(positions)
-    reflowWideRanks(graph, 'TB')
-
-    // First rankRowMaxColumns nodes in row 1, rest in row 2
-    const firstRowY = graph.node('n0').y
-    for (let i = 1; i < rankRowMaxColumns; i++) {
-      expect(graph.node(`n${i}`).y).toBe(firstRowY)
-    }
-    const secondRowY = graph.node(`n${rankRowMaxColumns}`).y
-    expect(secondRowY).toBeGreaterThan(firstRowY)
-    // All overflow nodes share the second row
-    for (let i = rankRowMaxColumns; i < 7; i++) {
-      expect(graph.node(`n${i}`).y).toBe(secondRowY)
-    }
-  })
-
-  it('shifts downstream ranks to accommodate extra rows', () => {
-    // Rank 1: 7 nodes at y=100 (will wrap)
-    // Rank 2: 1 node at y=400 (should be shifted down)
-    const positions: Record<string, {x: number; y: number}> = {}
-    for (let i = 0; i < 7; i++) {
-      positions[`r1_${i}`] = {x: i * 300, y: 100}
-    }
-    positions['r2_0'] = {x: 0, y: 400}
-    const graph = makeGraph(positions)
-
-    const originalR2Y = graph.node('r2_0').y
-    reflowWideRanks(graph, 'TB')
-
-    // Rank 2 should have been shifted down
-    expect(graph.node('r2_0').y).toBeGreaterThan(originalR2Y)
-  })
-
-  it('wraps a wide rank into multiple columns (LR orientation)', () => {
-    // 7 nodes all at x=100 — should wrap in LR mode (cross axis is y)
-    const positions: Record<string, {x: number; y: number}> = {}
-    for (let i = 0; i < 7; i++) {
-      positions[`n${i}`] = {x: 100, y: i * 300}
-    }
-    const graph = makeGraph(positions)
-    reflowWideRanks(graph, 'LR')
-
-    // First rankRowMaxColumns should share the same x, rest at a greater x
-    const firstColX = graph.node('n0').x
-    for (let i = 1; i < rankRowMaxColumns; i++) {
-      expect(graph.node(`n${i}`).x).toBe(firstColX)
-    }
-    expect(graph.node(`n${rankRowMaxColumns}`).x).toBeGreaterThan(firstColX)
-  })
-
-  it('respects a custom maxColumns value', () => {
-    // 4 nodes with maxColumns=2 → 2 rows
-    const positions: Record<string, {x: number; y: number}> = {}
-    for (let i = 0; i < 4; i++) {
-      positions[`n${i}`] = {x: i * 300, y: 100}
-    }
-    const graph = makeGraph(positions)
-    reflowWideRanks(graph, 'TB', 2)
-
-    const row0Y = graph.node('n0').y
-    const row1Y = graph.node('n2').y
-    expect(row1Y).toBeGreaterThan(row0Y)
-    expect(graph.node('n1').y).toBe(row0Y)
-    expect(graph.node('n3').y).toBe(row1Y)
-  })
-
-  it('centers the grid on the original cross-axis midpoint', () => {
-    // 6 nodes spread from x=100 to x=1600 at y=200
-    const positions: Record<string, {x: number; y: number}> = {}
-    for (let i = 0; i < 6; i++) {
-      positions[`n${i}`] = {x: 100 + i * 300, y: 200}
-    }
-    const graph = makeGraph(positions)
-
-    const originalCenter = (100 + 1600) / 2 // midpoint of min and max x
-    reflowWideRanks(graph, 'TB')
-
-    // The reflowed grid should be roughly centered on the original center
-    const xs = Array.from({length: 6}, (_, i) => graph.node(`n${i}`).x)
-    const reflowedCenter = (Math.min(...xs) + Math.max(...xs)) / 2
-    expect(Math.abs(reflowedCenter - originalCenter)).toBeLessThan(graphNodeWidth)
-  })
-
-  it('handles exactly maxColumns nodes without wrapping', () => {
-    const positions: Record<string, {x: number; y: number}> = {}
-    for (let i = 0; i < rankRowMaxColumns; i++) {
-      positions[`n${i}`] = {x: i * 300, y: 100}
-    }
-    const graph = makeGraph(positions)
-    reflowWideRanks(graph, 'TB')
-
-    // All should remain at the same y (no wrapping)
-    for (let i = 1; i < rankRowMaxColumns; i++) {
-      expect(graph.node(`n${i}`).y).toBe(graph.node('n0').y)
-    }
-  })
-})
-
-// ---------------------------------------------------------------------------
-// resolveUngroupedOverlaps
-// ---------------------------------------------------------------------------
-
-describe('resolveUngroupedOverlaps', () => {
-  function makeRect(ns: string, x: number, y: number, width: number, height: number): GroupRect {
-    return {ns, x, y, width, height, children: []}
-  }
-
-  function nodeOverlapsRect(node: Node, rect: GroupRect) {
-    const nw = (node.style?.width as number) ?? graphNodeWidth
-    const nh = graphNodeHeight
-    const ox = Math.min(node.position.x + nw, rect.x + rect.width) - Math.max(node.position.x, rect.x)
-    const oy = Math.min(node.position.y + nh, rect.y + rect.height) - Math.max(node.position.y, rect.y)
-    return ox > 0 && oy > 0
-  }
-
-  it('does nothing when no overlaps exist', () => {
-    const node = {id: 'gc', position: {x: 0, y: 0}, data: {}, style: {width: 232}} as Node
-    const rects = [makeRect('ns-a', 500, 500, 300, 200)]
-    resolveUngroupedOverlaps([node], rects)
-    expect(node.position.x).toBe(0)
-    expect(node.position.y).toBe(0)
-  })
-
-  it('pushes node out of a single overlapping rect', () => {
-    const node = {id: 'gc', position: {x: 50, y: 50}, data: {}, style: {width: 232}} as Node
-    const rects = [makeRect('ns-a', 0, 0, 400, 300)]
-    resolveUngroupedOverlaps([node], rects)
-    expect(nodeOverlapsRect(node, rects[0])).toBe(false)
-  })
-
-  it('pushes node out of multiple overlapping rects', () => {
-    // Node is between two rects that are side by side
-    const node = {id: 'gc', position: {x: 200, y: 50}, data: {}, style: {width: 232}} as Node
-    const rects = [
-      makeRect('ns-a', 0, 0, 400, 300),
-      makeRect('ns-b', 0, 310, 400, 300),
-    ]
-    resolveUngroupedOverlaps([node], rects)
-    expect(nodeOverlapsRect(node, rects[0])).toBe(false)
-    expect(nodeOverlapsRect(node, rects[1])).toBe(false)
-  })
-
-  it('handles node pushed from one rect into another', () => {
-    // Two rects stacked vertically — pushing out of one could land in the other
-    const node = {id: 'gc', position: {x: 50, y: 150}, data: {}, style: {width: 232}} as Node
-    const rects = [
-      makeRect('ns-a', 0, 0, 400, 200),
-      makeRect('ns-b', 0, 200, 400, 200),
-    ]
-    resolveUngroupedOverlaps([node], rects)
-    expect(nodeOverlapsRect(node, rects[0])).toBe(false)
-    expect(nodeOverlapsRect(node, rects[1])).toBe(false)
-  })
-})

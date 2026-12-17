@@ -49,15 +49,6 @@
   --color-chip-action-bg: rgba(93, 87, 78, 0.08);
   --color-chip-action-border: rgba(93, 87, 78, 0.22);
 
-  color: var(--color-text);
-  font-family: 'IBM Plex Sans', 'Avenir Next', 'Segoe UI', sans-serif;
-  font-synthesis: none;
-  font-weight: 400;
-  line-height: 1.5;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  background: var(--color-page-bg);
   color-scheme: light;
 }
 
@@ -113,30 +104,4 @@
   --color-chip-action-border: rgba(200, 195, 180, 0.2);
 
   color-scheme: dark;
-}
-
-* {
-  box-sizing: border-box;
-}
-
-html,
-body,
-#root {
-  min-height: 100vh;
-}
-
-body {
-  margin: 0;
-  transition: background-color 0.2s ease, color 0.2s ease;
-}
-
-button,
-input,
-textarea,
-select {
-  font: inherit;
-}
-
-a {
-  color: inherit;
 }
